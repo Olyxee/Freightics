@@ -168,7 +168,7 @@ router.get("/billing/verify/:reference", requireAuth, async (req: Request, res: 
       return;
     }
     const activated = await activatePlan({
-      dedupeKey: `verify:${reference}`,
+      dedupeKey: `paystack:charge.success:${reference}`,
       eventType: "transaction.verify",
       reference,
       businessId,
@@ -184,13 +184,19 @@ router.get("/billing/verify/:reference", requireAuth, async (req: Request, res: 
 
 // Paystack server-to-server webhook. Unauthenticated but signature-verified
 // against the raw body. Mounted with express.raw at the app level.
+//
+// Reliability rule: process the event BEFORE returning 200. Paystack retries
+// non-2xx deliveries, so returning 200 before activation would prevent retries
+// if the database update or another transient operation fails.
 router.post("/billing/webhook", async (req: Request, res: Response) => {
   const signature = req.header("x-paystack-signature");
   const raw = (req as any).rawBody as Buffer | undefined;
+
   if (!raw || !verifyWebhookSignature(raw, signature)) {
     res.status(401).json({ error: "Invalid signature" });
     return;
   }
+
   let event: any;
   try {
     event = JSON.parse(raw.toString("utf8"));
@@ -198,33 +204,76 @@ router.post("/billing/webhook", async (req: Request, res: Response) => {
     res.status(400).json({ error: "Invalid payload" });
     return;
   }
-  // Acknowledge fast; process best-effort.
-  res.json({ received: true });
+
+  // Only successful charges activate a plan. Other event types are accepted
+  // and acknowledged, but do not require subscription action today.
+  if (event?.event !== "charge.success") {
+    res.status(200).json({ received: true, processed: false });
+    return;
+  }
+
+  const data = event.data ?? {};
+  const businessId = data.metadata?.businessId as string | undefined;
+  const plan = data.metadata?.plan as string | undefined;
+  const reference = data.reference as string | undefined;
+  const amount = typeof data.amount === "number" ? data.amount : undefined;
+
+  // A charge.success event without a usable reference cannot be safely
+  // deduplicated or verified. Reject it so Paystack can retry or the issue can
+  // be investigated; do not silently acknowledge an unusable payment event.
+  if (!reference) {
+    logger.warn({ event }, "Paystack charge.success webhook missing reference");
+    res.status(400).json({ error: "Missing transaction reference" });
+    return;
+  }
+
+  if (!businessId || !plan) {
+    logger.warn(
+      { reference, businessId, plan },
+      "Paystack charge.success webhook missing required metadata",
+    );
+    res.status(400).json({ error: "Missing billing metadata" });
+    return;
+  }
+
+  if (
+    !isValidPlanId(plan) ||
+    !isPlanActivatable(plan) ||
+    amount !== planAmountMinor(plan)
+  ) {
+    logger.warn(
+      { reference, businessId, plan, amount },
+      "Paystack charge.success webhook failed validation",
+    );
+    res.status(400).json({ error: "Payment does not match an activatable plan" });
+    return;
+  }
+
   try {
-    if (event?.event === "charge.success") {
-      const data = event.data ?? {};
-      const businessId = data.metadata?.businessId as string | undefined;
-      const plan = data.metadata?.plan as string | undefined;
-      const amount = typeof data.amount === "number" ? data.amount : undefined;
-      if (
-        businessId &&
-        plan &&
-        isValidPlanId(plan) &&
-        isPlanActivatable(plan) &&
-        amount === planAmountMinor(plan)
-      ) {
-        await activatePlan({
-          dedupeKey: `webhook:${event.id ?? data.reference}`,
-          eventType: event.event,
-          reference: data.reference ?? null,
-          businessId,
-          plan,
-          customerCode: data.customer?.customer_code ?? null,
-        });
-      }
-    }
+    const activated = await activatePlan({
+      // Canonical idempotency key: one successful transaction must activate
+      // only once, regardless of whether it arrives via webhook, verification,
+      // or a duplicate/retried webhook delivery.
+      dedupeKey: `paystack:charge.success:${reference}`,
+      eventType: event.event,
+      reference,
+      businessId,
+      plan,
+      customerCode: data.customer?.customer_code ?? null,
+    });
+
+    res.status(200).json({
+      received: true,
+      processed: true,
+      activated,
+    });
   } catch (err) {
-    logger.warn({ err }, "Webhook processing failed (already acked)");
+    // Transient failure: do NOT return 200. Paystack will retry the delivery.
+    logger.error(
+      { err, reference, businessId, plan },
+      "Paystack webhook processing failed; allowing retry",
+    );
+    res.status(500).json({ error: "Webhook processing failed" });
   }
 });
 
