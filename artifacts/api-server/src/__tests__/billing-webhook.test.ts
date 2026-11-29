@@ -1,0 +1,320 @@
+import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
+import crypto from "node:crypto";
+import express from "express";
+import request from "supertest";
+
+const mockDb = {
+  insert: vi.fn(),
+  update: vi.fn(),
+};
+
+vi.mock("@workspace/db", () => ({
+  db: mockDb,
+  businessesTable: {},
+  billingEventsTable: {},
+}));
+
+const mockIsScaleBillingLive = vi.fn();
+
+vi.mock("@workspace/plans", () => ({
+  isValidPlanId: (id: string) => ["beta", "free", "pro", "business"].includes(id),
+  isScaleBillingLive: (...args: unknown[]) => mockIsScaleBillingLive(...args),
+  getPlan: (id: string) =>
+    ({
+      beta: { price: 0, active: true },
+      free: { price: 89, active: true },
+      pro: { price: 89, active: false },
+      business: { price: 999, active: true },
+    })[id as "beta" | "free" | "pro" | "business"],
+  SCALE_BILLING_START_LABEL: "30 September 2026",
+}));
+
+vi.mock("../lib/auth", () => ({
+  requireAuth: (
+    req: express.Request,
+    _res: express.Response,
+    next: express.NextFunction,
+  ) => {
+    (req as any).businessId = "biz_test";
+    (req as any).userId = "user_test";
+    next();
+  },
+}));
+
+vi.mock("../lib/id", () => ({
+  generateId: () => "test-event-id",
+}));
+
+vi.mock("../lib/env", () => ({
+  getAllowedOrigins: () => true,
+}));
+
+vi.mock("../lib/paystack", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/paystack")>();
+  return {
+    ...actual,
+    initializeTransaction: vi.fn(),
+    verifyTransaction: vi.fn(),
+  };
+});
+
+const TEST_SECRET_KEY = "sk_test_test_secret_key";
+
+function makeInsertChain() {
+  return { values: vi.fn(() => Promise.resolve()) };
+}
+
+function makeUpdateChain() {
+  return { set: vi.fn(() => ({ where: vi.fn(() => Promise.resolve()) })) };
+}
+
+async function buildApp() {
+  const app = express();
+
+  app.use(
+    express.json({
+      verify: (req, _res, buf) => {
+        (req as any).rawBody = buf;
+      },
+    }),
+  );
+
+  const { default: billingRouter } = await import("../routes/billing");
+  app.use(billingRouter);
+
+  return app;
+}
+
+function signPayload(payload: string) {
+  return crypto
+    .createHmac("sha512", TEST_SECRET_KEY)
+    .update(payload)
+    .digest("hex");
+}
+
+function validChargeSuccessPayload(overrides: Record<string, unknown> = {}) {
+  return {
+    event: "charge.success",
+    data: {
+      reference: "olyxee_biz_test_123",
+      amount: 8900,
+      status: "success",
+      customer: { customer_code: "CUS_test" },
+      metadata: {
+        businessId: "biz_test",
+        plan: "free",
+      },
+      ...overrides,
+    },
+  };
+}
+
+describe("POST /api/billing/webhook", () => {
+  const originalEnv = { ...process.env };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.PAYSTACK_SECRET_KEY = TEST_SECRET_KEY;
+    process.env.ENABLE_TEST_BILLING = "1";
+    delete process.env.ENABLE_LIVE_BILLING;
+
+    mockIsScaleBillingLive.mockReturnValue(true);
+    mockDb.insert.mockReturnValue(makeInsertChain());
+    mockDb.update.mockReturnValue(makeUpdateChain());
+  });
+
+  afterAll(() => {
+    process.env = originalEnv;
+  });
+
+  it("activates a subscription for a valid signed charge.success event", async () => {
+    const app = await buildApp();
+    const payload = JSON.stringify(validChargeSuccessPayload());
+    const signature = signPayload(payload);
+
+    const res = await request(app)
+      .post("/billing/webhook")
+      .set("x-paystack-signature", signature)
+      .set("Content-Type", "application/json")
+      .send(payload);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      received: true,
+      processed: true,
+      activated: true,
+    });
+
+const insertValues = mockDb.insert.mock.results[0]?.value?.values;
+
+expect(insertValues).toHaveBeenCalledWith(
+  expect.objectContaining({
+    dedupeKey: "paystack:charge.success:olyxee_biz_test_123",
+    eventType: "charge.success",
+    reference: "olyxee_biz_test_123",
+    businessId: "biz_test",
+  }),
+);
+
+expect(mockDb.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns 200 without duplicate activation for a repeated event", async () => {
+    const app = await buildApp();
+    const payload = JSON.stringify(validChargeSuccessPayload());
+    const signature = signPayload(payload);
+
+    mockDb.insert.mockReturnValue({
+      values: vi.fn(() =>
+        Promise.reject(Object.assign(new Error("duplicate"), { code: "23505" })),
+      ),
+    });
+
+    const res = await request(app)
+      .post("/billing/webhook")
+      .set("x-paystack-signature", signature)
+      .set("Content-Type", "application/json")
+      .send(payload);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      received: true,
+      processed: true,
+      activated: false,
+    });
+
+    expect(mockDb.update).not.toHaveBeenCalled();
+  });
+
+  it("returns 500 for a transient activation failure so Paystack can retry", async () => {
+    const app = await buildApp();
+    const payload = JSON.stringify(validChargeSuccessPayload());
+    const signature = signPayload(payload);
+
+    mockDb.insert.mockReturnValue({
+      values: vi.fn(() => Promise.reject(new Error("database unavailable"))),
+    });
+
+    const res = await request(app)
+      .post("/billing/webhook")
+      .set("x-paystack-signature", signature)
+      .set("Content-Type", "application/json")
+      .send(payload);
+
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual({ error: "Webhook processing failed" });
+    expect(mockDb.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects an invalid webhook signature", async () => {
+    const app = await buildApp();
+    const payload = JSON.stringify(validChargeSuccessPayload());
+
+    const res = await request(app)
+      .post("/billing/webhook")
+      .set("x-paystack-signature", "invalid-signature")
+      .set("Content-Type", "application/json")
+      .send(payload);
+
+    expect(res.status).toBe(401);
+    expect(res.body).toEqual({ error: "Invalid signature" });
+    expect(mockDb.insert).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed JSON", async () => {
+    const app = await buildApp();
+    const payload = "{invalid-json";
+    const signature = signPayload(payload);
+
+    const res = await request(app)
+      .post("/billing/webhook")
+      .set("x-paystack-signature", signature)
+      .set("Content-Type", "application/json")
+      .send(payload);
+
+    expect(res.status).toBe(400);
+    expect(mockDb.insert).not.toHaveBeenCalled();
+  });
+
+  it("rejects charge.success without a transaction reference", async () => {
+    const app = await buildApp();
+    const payload = JSON.stringify(
+      validChargeSuccessPayload({ reference: undefined }),
+    );
+    const signature = signPayload(payload);
+
+    const res = await request(app)
+      .post("/billing/webhook")
+      .set("x-paystack-signature", signature)
+      .set("Content-Type", "application/json")
+      .send(payload);
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: "Missing transaction reference" });
+    expect(mockDb.insert).not.toHaveBeenCalled();
+  });
+
+  it("rejects charge.success without required billing metadata", async () => {
+    const app = await buildApp();
+    const payload = JSON.stringify(
+      validChargeSuccessPayload({
+        metadata: {},
+      }),
+    );
+    const signature = signPayload(payload);
+
+    const res = await request(app)
+      .post("/billing/webhook")
+      .set("x-paystack-signature", signature)
+      .set("Content-Type", "application/json")
+      .send(payload);
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: "Missing billing metadata" });
+    expect(mockDb.insert).not.toHaveBeenCalled();
+  });
+
+  it("rejects a payment amount that does not match the selected plan", async () => {
+    const app = await buildApp();
+    const payload = JSON.stringify(
+      validChargeSuccessPayload({
+        amount: 100,
+      }),
+    );
+    const signature = signPayload(payload);
+
+    const res = await request(app)
+      .post("/billing/webhook")
+      .set("x-paystack-signature", signature)
+      .set("Content-Type", "application/json")
+      .send(payload);
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({
+      error: "Payment does not match an activatable plan",
+    });
+    expect(mockDb.insert).not.toHaveBeenCalled();
+  });
+
+  it("acknowledges non-charge.success events without processing them", async () => {
+    const app = await buildApp();
+    const payload = JSON.stringify({
+      event: "invoice.update",
+      data: {},
+    });
+    const signature = signPayload(payload);
+
+    const res = await request(app)
+      .post("/billing/webhook")
+      .set("x-paystack-signature", signature)
+      .set("Content-Type", "application/json")
+      .send(payload);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      received: true,
+      processed: false,
+    });
+    expect(mockDb.insert).not.toHaveBeenCalled();
+  });
+});
