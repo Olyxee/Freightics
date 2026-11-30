@@ -19,7 +19,7 @@ import {
   verifyWebhookSignature,
   planAmountMinor,
 } from "../lib/paystack";
-
+const { periodStart, periodEnd } = getNextMonthlyPeriod();
 // ─── Paystack billing backend ────────────────────────────────────────────────
 // Mounted only when isBillingEnabled(): sk_test_ key + ENABLE_TEST_BILLING=1
 // (test mode) or sk_live_ key + ENABLE_LIVE_BILLING=1 (live mode). Every route
@@ -62,7 +62,34 @@ function isPlanActivatable(planId: string): boolean {
   if (getPlan(planId).active === false) return false;
   return isScaleBillingLive();
 }
+// Resolves the Paystack recurring plan code for a purchasable plan.
+// These codes are environment-specific: test plans for sandbox and live plans
+// for production. They are identifiers, not secrets.
+function getPaystackPlanCode(planId: string): string | undefined {
+  if (planId === "free") {
+    return process.env.PAYSTACK_STARTER_PLAN_CODE;
+  }
 
+  if (planId === "business") {
+    return process.env.PAYSTACK_SCALE_PLAN_CODE;
+  }
+
+  return undefined;
+}
+
+// Returns the current monthly billing period. The first successful charge
+// starts the period; recurring renewal events will advance it later.
+function getNextMonthlyPeriod(now: Date = new Date()): {
+  periodStart: Date;
+  periodEnd: Date;
+} {
+  const periodStart = now;
+  const periodEnd = new Date(now);
+
+  periodEnd.setUTCMonth(periodEnd.getUTCMonth() + 1);
+
+  return { periodStart, periodEnd };
+}
 // Trusted base URL for the post-payment redirect. Honours the request Origin
 // only when it appears in the env-configured allowlist; otherwise falls back
 // to PUBLIC_APP_URL (or the hosted admin app) so a manipulated header can
@@ -121,13 +148,23 @@ router.post("/billing/initialize", requireAuth, async (req: Request, res: Respon
     // when it is in the configured CORS allowlist; otherwise we fall back to
     // the configured app URL. Never derive it from spoofable Host headers.
     const callbackUrl = `${trustedCallbackBase(req)}/billing/callback`;
-    const init = await initializeTransaction({
-      email: business.supportEmail || `billing+${businessId}@olyxee.com`,
-      amountMinor: planAmountMinor(planId),
-      reference,
-      callbackUrl,
-      metadata: { businessId, plan: planId },
-    });
+    const planCode = getPaystackPlanCode(planId);
+
+if (!planCode) {
+  res.status(503).json({
+    error: "Recurring billing is not configured for this plan",
+  });
+  return;
+}
+
+const init = await initializeTransaction({
+  email: business.supportEmail || `billing+${businessId}@olyxee.com`,
+  amountMinor: planAmountMinor(planId),
+  reference,
+  callbackUrl,
+  planCode,
+  metadata: { businessId, plan: planId },
+});
     res.json({ authorizationUrl: init.authorizationUrl, reference: init.reference });
   } catch (err) {
     logger.error({ err }, "Billing initialize failed");
@@ -167,14 +204,17 @@ router.get("/billing/verify/:reference", requireAuth, async (req: Request, res: 
       res.status(400).json({ error: "Transaction amount does not match plan" });
       return;
     }
-    const activated = await activatePlan({
-      dedupeKey: `paystack:charge.success:${reference}`,
-      eventType: "transaction.verify",
-      reference,
-      businessId,
-      plan: metaPlan,
-      customerCode: result.customerCode,
-    });
+   const activated = await activatePlan({
+  dedupeKey: `paystack:charge.success:${reference}`,
+  eventType: "transaction.verify",
+  reference,
+  businessId,
+  plan: metaPlan,
+  customerCode: result.customerCode,
+  subscriptionCode: null,
+  periodStart,
+  periodEnd,
+});
     res.json({ status: result.status, activated });
   } catch (err) {
     logger.error({ err }, "Billing verify failed");
@@ -250,17 +290,24 @@ router.post("/billing/webhook", async (req: Request, res: Response) => {
   }
 
   try {
-    const activated = await activatePlan({
-      // Canonical idempotency key: one successful transaction must activate
-      // only once, regardless of whether it arrives via webhook, verification,
-      // or a duplicate/retried webhook delivery.
-      dedupeKey: `paystack:charge.success:${reference}`,
-      eventType: event.event,
-      reference,
-      businessId,
-      plan,
-      customerCode: data.customer?.customer_code ?? null,
-    });
+    
+const activated = await activatePlan({
+  // Canonical idempotency key: one successful transaction must activate
+  // only once, regardless of whether it arrives via webhook, verification,
+  // or a duplicate/retried webhook delivery.
+  dedupeKey: `paystack:charge.success:${reference}`,
+  eventType: event.event,
+  reference,
+  businessId,
+  plan,
+  customerCode: data.customer?.customer_code ?? null,
+  subscriptionCode:
+    data.subscription?.subscription_code ??
+    data.subscription_code ??
+    null,
+  periodStart,
+  periodEnd,
+});
 
     res.status(200).json({
       received: true,
@@ -284,6 +331,9 @@ interface ActivateParams {
   businessId: string;
   plan: string;
   customerCode: string | null;
+  subscriptionCode: string | null;
+  periodStart: Date;
+  periodEnd: Date;
 }
 
 // Records the billing event (unique dedupeKey) and flips the business to the
@@ -298,21 +348,24 @@ async function activatePlan(p: ActivateParams): Promise<boolean> {
       businessId: p.businessId,
     });
   } catch (err) {
-    // Only a unique-constraint violation (23505) means "already processed";
-    // treat that as an idempotent no-op. Any other DB error is a real failure
-    // and must propagate so we don't silently skip a legitimate activation.
     const code = (err as { code?: string }).code;
+
     if (code === "23505") return false;
     throw err;
   }
+
   await db
     .update(businessesTable)
     .set({
       plan: p.plan as "beta" | "free" | "pro" | "business",
       subscriptionStatus: "active",
       billingCustomerCode: p.customerCode,
+      billingSubscriptionCode: p.subscriptionCode,
+      currentPeriodStart: p.periodStart,
+      currentPeriodEnd: p.periodEnd,
     })
     .where(eq(businessesTable.id, p.businessId));
+
   return true;
 }
 

@@ -17,7 +17,8 @@ vi.mock("@workspace/db", () => ({
 const mockIsScaleBillingLive = vi.fn();
 
 vi.mock("@workspace/plans", () => ({
-  isValidPlanId: (id: string) => ["beta", "free", "pro", "business"].includes(id),
+  isValidPlanId: (id: string) =>
+    ["beta", "free", "pro", "business"].includes(id),
   isScaleBillingLive: (...args: unknown[]) => mockIsScaleBillingLive(...args),
   getPlan: (id: string) =>
     ({
@@ -127,10 +128,51 @@ describe("POST /api/billing/webhook", () => {
     process.env = originalEnv;
   });
 
+  it("stores the Paystack subscription code from a subscription charge event", async () => {
+    const app = await buildApp();
+    const payload = JSON.stringify(
+      validChargeSuccessPayload({
+        subscription: {
+          subscription_code: "SUB_test_123",
+        },
+      }),
+    );
+    const signature = signPayload(payload);
+    const updateSet = vi.fn(() => ({
+      where: vi.fn(() => Promise.resolve()),
+    }));
+
+    mockDb.update.mockReturnValue({ set: updateSet });
+    const insertValues = vi.fn(() => Promise.resolve());
+    mockDb.insert.mockReturnValue({ values: insertValues });
+
+    const res = await request(app)
+      .post("/billing/webhook")
+      .set("x-paystack-signature", signature)
+      .set("Content-Type", "application/json")
+      .send(payload);
+
+    expect(res.status).toBe(200);
+    expect(res.body.activated).toBe(true);
+
+    expect(updateSet).toHaveBeenCalledWith(
+      expect.objectContaining({
+        billingSubscriptionCode: "SUB_test_123",
+        currentPeriodStart: expect.any(Date),
+        currentPeriodEnd: expect.any(Date),
+      }),
+    );
+  });
+
   it("activates a subscription for a valid signed charge.success event", async () => {
     const app = await buildApp();
     const payload = JSON.stringify(validChargeSuccessPayload());
     const signature = signPayload(payload);
+    const updateSet = vi.fn(() => ({
+      where: vi.fn(() => Promise.resolve()),
+    }));
+
+    mockDb.update.mockReturnValue({ set: updateSet });
 
     const res = await request(app)
       .post("/billing/webhook")
@@ -145,18 +187,36 @@ describe("POST /api/billing/webhook", () => {
       activated: true,
     });
 
-const insertValues = mockDb.insert.mock.results[0]?.value?.values;
+    const insertValues = mockDb.insert.mock.results[0]?.value?.values;
 
-expect(insertValues).toHaveBeenCalledWith(
-  expect.objectContaining({
-    dedupeKey: "paystack:charge.success:olyxee_biz_test_123",
-    eventType: "charge.success",
-    reference: "olyxee_biz_test_123",
-    businessId: "biz_test",
-  }),
-);
+    expect(insertValues).toHaveBeenCalledWith(
+      expect.objectContaining({
+        dedupeKey: "paystack:charge.success:olyxee_biz_test_123",
+        eventType: "charge.success",
+        reference: "olyxee_biz_test_123",
+        businessId: "biz_test",
+      }),
+    );
 
-expect(mockDb.update).toHaveBeenCalledTimes(1);
+    expect(mockDb.update).toHaveBeenCalledTimes(1);
+    expect(updateSet).toHaveBeenCalledTimes(1);
+
+    expect(updateSet).toHaveBeenCalledWith(
+      expect.objectContaining({
+        plan: "free",
+        subscriptionStatus: "active",
+        billingCustomerCode: "CUS_test",
+        billingSubscriptionCode: null,
+        currentPeriodStart: expect.any(Date),
+        currentPeriodEnd: expect.any(Date),
+      }),
+    );
+
+    const savedValues = updateSet.mock.calls[0][0];
+
+    expect((savedValues.currentPeriodEnd as Date).getTime()).toBeGreaterThan(
+      (savedValues.currentPeriodStart as Date).getTime(),
+    );
   });
 
   it("returns 200 without duplicate activation for a repeated event", async () => {

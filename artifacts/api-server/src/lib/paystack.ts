@@ -70,6 +70,7 @@ export interface InitTransactionParams {
   amountMinor: number;
   reference: string;
   callbackUrl?: string;
+  planCode?: string;
   metadata?: Record<string, unknown>;
 }
 
@@ -87,13 +88,14 @@ export async function initializeTransaction(
   }>("/transaction/initialize", {
     method: "POST",
     body: JSON.stringify({
-      email: params.email,
-      amount: params.amountMinor,
-      currency: "ZAR",
-      reference: params.reference,
-      callback_url: params.callbackUrl,
-      metadata: params.metadata,
-    }),
+  email: params.email,
+  amount: params.amountMinor,
+  currency: "ZAR",
+  reference: params.reference,
+  callback_url: params.callbackUrl,
+  plan: params.planCode,
+  metadata: params.metadata,
+}),
   });
   return {
     authorizationUrl: data.data.authorization_url,
