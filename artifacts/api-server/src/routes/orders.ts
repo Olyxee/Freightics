@@ -252,9 +252,13 @@ router.get("/orders", requireAuth, async (req, res) => {
 
     const data = rows.map(({ orders: o, customers: c }) => ({
       id: o.id,
+      jobNumber: o.jobNumber,
       trackingId: o.trackingId,
       orderReference: o.orderReference,
+      supplierTrackingNumber: o.supplierTrackingNumber,
       currentStatus: o.currentStatus,
+      billingType: o.billingType,
+      billingStatus: o.billingStatus,
       transportMode: o.transportMode,
       estimatedDeliveryDate: o.estimatedDeliveryDate,
       createdAt: o.createdAt.toISOString(),
