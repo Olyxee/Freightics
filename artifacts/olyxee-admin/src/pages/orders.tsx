@@ -284,7 +284,7 @@ function CreateOrderDialog({ onSuccess, businessId }: { onSuccess: () => void; b
               ] as const).map(([key, label, ph]) => (
                 <div key={key} className="space-y-2">
                   <Label className="text-[13px] font-medium text-muted-foreground">{label}</Label>
-                  <Input value={(form as Record<string, string>)[key]} onChange={e => setForm(f => ({ ...f, [key]: e.target.value }))} placeholder={ph} className={field} />
+                  <Input value={(form as Record<string, string>)[key]} onChange={e => setForm(f => ({ ...f, [key]: e.target.value }))} placeholder={ph} maxLength={key === "origin" || key === "destination" ? 100 : undefined} className={field} />
                 </div>
               ))}
             </div>
