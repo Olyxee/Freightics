@@ -5,12 +5,14 @@ const MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
 
 let ephemeralSecret: string | null = null;
 
-function getSecret(): string {
+function getSigningSecret(): string {
   const s = process.env.SESSION_SECRET;
   if (s && s.length >= 16) return s;
+
   if (process.env.NODE_ENV === "production") {
     throw new Error("SESSION_SECRET must be set in production (>=16 chars).");
   }
+
   // Dev fallback: random per-process secret. Restarts invalidate sessions,
   // but this prevents anyone from forging cookies against a known dev key
   // (the Replit preview is internet-reachable).
@@ -21,16 +23,39 @@ function getSecret(): string {
       "[session] SESSION_SECRET not set - using ephemeral random secret (sessions reset on restart).",
     );
   }
+
   return ephemeralSecret;
 }
 
+function getVerificationSecrets(): string[] {
+  const secrets = [getSigningSecret()];
+
+  const previous = process.env.SESSION_SECRET_PREVIOUS;
+  if (
+    previous &&
+    previous.length >= 16 &&
+    previous !== process.env.SESSION_SECRET
+  ) {
+    secrets.push(previous);
+  }
+
+  return secrets;
+}
+
 function b64url(buf: Buffer): string {
-  return buf.toString("base64").replace(/=+$/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+  return buf
+    .toString("base64")
+    .replace(/=+$/g, "")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_");
 }
 
 function fromB64url(s: string): Buffer {
   const pad = s.length % 4 === 0 ? "" : "=".repeat(4 - (s.length % 4));
-  return Buffer.from(s.replace(/-/g, "+").replace(/_/g, "/") + pad, "base64");
+  return Buffer.from(
+    s.replace(/-/g, "+").replace(/_/g, "/") + pad,
+    "base64",
+  );
 }
 
 export interface SessionPayload {
@@ -41,26 +66,57 @@ export interface SessionPayload {
 
 export function signSession(userId: string): string {
   const now = Math.floor(Date.now() / 1000);
-  const payload: SessionPayload = { userId, iat: now, exp: now + MAX_AGE_SECONDS };
+  const payload: SessionPayload = {
+    userId,
+    iat: now,
+    exp: now + MAX_AGE_SECONDS,
+  };
+
   const body = b64url(Buffer.from(JSON.stringify(payload), "utf8"));
-  const sig = b64url(crypto.createHmac("sha256", getSecret()).update(body).digest());
+  const sig = b64url(
+    crypto
+      .createHmac("sha256", getSigningSecret())
+      .update(body)
+      .digest(),
+  );
+
   return `${body}.${sig}`;
 }
 
-export function verifySession(token: string | undefined | null): SessionPayload | null {
+export function verifySession(
+  token: string | undefined | null,
+): SessionPayload | null {
   if (!token || typeof token !== "string") return null;
+
   const dot = token.indexOf(".");
   if (dot <= 0) return null;
+
   const body = token.slice(0, dot);
   const sig = token.slice(dot + 1);
-  const expected = b64url(crypto.createHmac("sha256", getSecret()).update(body).digest());
-  const a = Buffer.from(sig);
-  const b = Buffer.from(expected);
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  const signatureBuffer = Buffer.from(sig);
+
+  const isValidSignature = getVerificationSecrets().some((secret) => {
+    const expected = b64url(
+      crypto.createHmac("sha256", secret).update(body).digest(),
+    );
+    const expectedBuffer = Buffer.from(expected);
+
+    return (
+      signatureBuffer.length === expectedBuffer.length &&
+      crypto.timingSafeEqual(signatureBuffer, expectedBuffer)
+    );
+  });
+
+  if (!isValidSignature) return null;
+
   try {
-    const payload = JSON.parse(fromB64url(body).toString("utf8")) as SessionPayload;
+    const payload = JSON.parse(
+      fromB64url(body).toString("utf8"),
+    ) as SessionPayload;
+
     if (!payload?.userId || typeof payload.exp !== "number") return null;
     if (Math.floor(Date.now() / 1000) >= payload.exp) return null;
+
     return payload;
   } catch {
     return null;
@@ -72,6 +128,7 @@ export const SESSION_MAX_AGE_MS = MAX_AGE_SECONDS * 1000;
 
 export function sessionCookieOptions() {
   const isProd = process.env.NODE_ENV === "production";
+
   return {
     httpOnly: true as const,
     sameSite: "lax" as const,
