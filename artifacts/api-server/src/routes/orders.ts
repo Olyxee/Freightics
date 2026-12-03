@@ -370,6 +370,10 @@ router.post("/orders", requireAuth, async (req, res) => {
       res.status(400).json({ error: "Invoice amounts must be non-negative numbers" });
       return;
     }
+    if (isPrepaid && subtotal + additionalCharges <= 0) {
+      res.status(400).json({ error: "Invoice total must be greater than 0." });
+      return;
+    }
     if (rawJobCost && (!Number.isFinite(jobCost) || jobCost < 0)) {
       res.status(400).json({ error: "Job cost must be a non-negative number" });
       return;
