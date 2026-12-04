@@ -62,7 +62,7 @@ const ShipmentBoxBody = z.object({
   const count = [box.lengthCm, box.widthCm, box.heightCm].filter(value => value !== undefined).length;
   return count === 0 || count === 3;
 }, "Add all three dimensions, or leave all three blank.");
-const UpdateOrderBody = z.object({ orderReference:z.string().max(200).nullable().optional(), description:z.string().max(5000).nullable().optional(), cargoType:z.string().max(500).nullable().optional(), serviceRequired:z.string().max(500).nullable().optional(), origin:z.string().max(500).nullable().optional(), destination:z.string().max(500).nullable().optional(), weight:z.string().max(200).nullable().optional(), dimensions:z.string().max(200).nullable().optional(), shipmentBoxes:z.array(ShipmentBoxBody).min(1).max(200).nullable().optional(), estimatedDeliveryDate:z.string().max(100).nullable().optional() });
+const UpdateOrderBody = z.object({ orderReference:z.string().max(200).nullable().optional(), description:z.string().max(5000).nullable().optional(), cargoType:z.string().max(500).nullable().optional(), serviceRequired:z.string().max(500).nullable().optional(), origin:z.string().trim().max(100, "Origin must be 100 characters or fewer.").nullable().optional(), destination:z.string().trim().max(100, "Destination must be 100 characters or fewer.").nullable().optional(), weight:z.string().max(200).nullable().optional(), dimensions:z.string().max(200).nullable().optional(), shipmentBoxes:z.array(ShipmentBoxBody).min(1).max(200).nullable().optional(), estimatedDeliveryDate:z.string().max(100).nullable().optional() });
 
 // Create-Job body. Replaces the generated CreateOrderBody (which had drifted
 // from openapi.yaml) so we can add jobNumber + billingType and enforce the
@@ -81,8 +81,8 @@ const CreateJobBody = z
     orderReference: z.string().max(200).optional(),
     description: z.string().max(5000).optional(),
     estimatedDeliveryDate: z.string().max(100).optional(),
-    origin: z.string().max(500).optional(),
-    destination: z.string().max(500).optional(),
+    origin: z.string().trim().max(100, "Origin must be 100 characters or fewer.").optional(),
+    destination: z.string().trim().max(100, "Destination must be 100 characters or fewer.").optional(),
     dimensions: z.string().max(200).optional(),
     // Invoice pricing: required for PREPAID (enforced below), optional for
     // POSTPAID where the amount is set when invoicing after delivery.
