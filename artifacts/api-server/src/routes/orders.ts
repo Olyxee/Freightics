@@ -68,6 +68,17 @@ const UpdateOrderBody = z.object({ orderReference:z.string().max(200).nullable()
 // from openapi.yaml) so we can add jobNumber + billingType and enforce the
 // PREPAID-only invoice-amount rule in one place. jobNumber is required and
 // unique per business; billingType selects the workflow.
+// Rejects an ETA that parses as a date earlier than today. Free-text values that
+// do not parse are left alone. One day of slack covers timezone differences.
+function isPastDeliveryDate(value: string): boolean {
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return false;
+  const cutoff = new Date();
+  cutoff.setUTCHours(0, 0, 0, 0);
+  cutoff.setUTCDate(cutoff.getUTCDate() - 1);
+  return parsed < cutoff;
+}
+
 const CreateJobBody = z
   .object({
     customerId: z.string().min(1),
@@ -91,6 +102,13 @@ const CreateJobBody = z
     jobCost: z.string().optional(),
   })
   .superRefine((data, ctx) => {
+    if (data.estimatedDeliveryDate && isPastDeliveryDate(data.estimatedDeliveryDate)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["estimatedDeliveryDate"],
+        message: "Estimated delivery date cannot be in the past.",
+      });
+    }
     if (data.billingType === "PREPAID" && !data.invoiceSubtotal?.trim()) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,

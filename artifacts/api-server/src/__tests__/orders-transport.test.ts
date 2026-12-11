@@ -191,6 +191,18 @@ describe("POST /orders — transport mode requirements", () => {
     expect(res.body.transportMode).toBe("SEA");
   });
 
+  it("rejects an estimatedDeliveryDate in the past", async () => {
+    mockDb.query.customersTable.findFirst.mockResolvedValue(CUSTOMER);
+    mockDb.query.businessesTable.findFirst.mockResolvedValue(LOGISTICS_BIZ);
+    const app = await buildApp();
+    const res = await request(app)
+      .post("/orders")
+      .send({ customerId: "cust_1", jobNumber: "JOB-1", billingType: "PREPAID", transportMode: "SEA", cargoType: "Handbags", serviceRequired: "Customs", weight: "1.5 kg", invoiceSubtotal: "600", estimatedDeliveryDate: "2020-01-01" });
+    expect(res.status).toBe(400);
+    expect(res.body.details).toEqual(
+      expect.arrayContaining([expect.objectContaining({ path: ["estimatedDeliveryDate"] })]),
+    );
+  });
   it("rejects invalid transportMode values at the schema layer", async () => {
     mockDb.query.customersTable.findFirst.mockResolvedValue(CUSTOMER);
     mockDb.query.businessesTable.findFirst.mockResolvedValue(LOGISTICS_BIZ);

@@ -335,7 +335,7 @@ function CreateOrderDialog({ onSuccess, businessId }: { onSuccess: () => void; b
               </div>
               <div className="space-y-2">
                 <Label className="text-[13px] font-medium text-muted-foreground">Est. delivery (optional)</Label>
-                <Input type="date" value={form.estimatedDeliveryDate} onChange={e => setForm(f => ({ ...f, estimatedDeliveryDate: e.target.value }))} className={field} />
+                <Input type="date" min={new Date().toLocaleDateString("en-CA")} value={form.estimatedDeliveryDate} onChange={e => setForm(f => ({ ...f, estimatedDeliveryDate: e.target.value }))} className={field} />
               </div>
             </div>
             <div className="space-y-2.5">
