@@ -4,10 +4,16 @@ import express from "express";
 import request from "supertest";
 import { DrizzleQueryError } from "drizzle-orm";
 
-const mockDb = {
+const mockDb: Record<string, any> = {
   insert: vi.fn(),
   update: vi.fn(),
 };
+// activatePlan runs its dedupe insert + business update in one transaction.
+// These tests exercise the route logic, so the transaction just runs the
+// callback against the same mocks (rollback is covered in the lifecycle tests).
+mockDb.transaction = vi.fn(async (fn: (tx: typeof mockDb) => Promise<unknown>) =>
+  fn(mockDb),
+);
 
 vi.mock("@workspace/db", () => ({
   db: mockDb,
@@ -116,6 +122,7 @@ function validChargeSuccessPayload(overrides: Record<string, unknown> = {}) {
     data: {
       reference: "olyxee_biz_test_123",
       amount: 8900,
+      currency: "ZAR",
       status: "success",
       customer: { customer_code: "CUS_test" },
       metadata: {
@@ -381,6 +388,27 @@ describe("POST /api/billing/webhook", () => {
     expect(mockDb.insert).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["a non-ZAR currency", { currency: "USD" }],
+    ["a missing currency", { currency: undefined }],
+    ["a missing amount", { amount: undefined }],
+  ])("rejects charge.success with %s", async (_label, overrides) => {
+    const app = await buildApp();
+    const payload = JSON.stringify(validChargeSuccessPayload(overrides));
+    const signature = signPayload(payload);
+
+    const res = await request(app)
+      .post("/billing/webhook")
+      .set("x-paystack-signature", signature)
+      .set("Content-Type", "application/json")
+      .send(payload);
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: "Payment does not match an activatable plan" });
+    expect(mockDb.insert).not.toHaveBeenCalled();
+    expect(mockDb.update).not.toHaveBeenCalled();
+  });
+
   it("acknowledges non-charge.success events without processing them", async () => {
     const app = await buildApp();
     const payload = JSON.stringify({
@@ -422,6 +450,7 @@ describe("GET /api/billing/verify/:reference", () => {
       status: "success",
       reference,
       amountMinor: 8900,
+      currency: "ZAR",
       customerCode: "CUS_test",
       metadata: { businessId: "biz_test", plan: "free" },
     });
@@ -480,6 +509,30 @@ describe("GET /api/billing/verify/:reference", () => {
 
     expect(res.status).toBe(502);
     expect(res.body).toEqual({ error: "Could not verify transaction" });
+    expect(mockDb.update).not.toHaveBeenCalled();
+  });
+  it.each([
+    ["a non-ZAR currency", { currency: "USD" }],
+    ["a missing currency", { currency: null }],
+    ["a mismatched amount", { amountMinor: 100 }],
+  ])("rejects verification with %s and activates nothing", async (_label, overrides) => {
+    const app = await buildApp();
+    const { verifyTransaction } = await import("../lib/paystack");
+    vi.mocked(verifyTransaction).mockResolvedValue({
+      status: "success",
+      reference,
+      amountMinor: 8900,
+      currency: "ZAR",
+      customerCode: "CUS_test",
+      metadata: { businessId: "biz_test", plan: "free" },
+      ...overrides,
+    });
+
+    const res = await request(app).get(`/billing/verify/${reference}`);
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: "Transaction amount or currency does not match plan" });
+    expect(mockDb.insert).not.toHaveBeenCalled();
     expect(mockDb.update).not.toHaveBeenCalled();
   });
 });

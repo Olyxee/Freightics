@@ -10,10 +10,18 @@ import { DrizzleQueryError } from "drizzle-orm";
 // roll back on error, like Postgres.
 
 type Row = Record<string, any>;
-const state: { businesses: Row[]; events: Row[]; failNextBusinessUpdate: boolean } = {
+const state: {
+  businesses: Row[];
+  events: Row[];
+  failNextBusinessUpdate: boolean;
+  // Runs just before the next business UPDATE executes: simulates a write by
+  // another request landing between our read and our write.
+  beforeNextBusinessUpdate: (() => void) | null;
+} = {
   businesses: [],
   events: [],
   failNextBusinessUpdate: false,
+  beforeNextBusinessUpdate: null,
 };
 
 const businessesTable = {
@@ -22,13 +30,28 @@ const businessesTable = {
   plan: "plan",
   billingSubscriptionCode: "billingSubscriptionCode",
   billingCustomerCode: "billingCustomerCode",
+  subscriptionStatus: "subscriptionStatus",
+  cancelAtPeriodEnd: "cancelAtPeriodEnd",
+  currentPeriodEnd: "currentPeriodEnd",
 };
 const billingEventsTable = { __name: "billing_events", dedupeKey: "dedupeKey" };
 
-type Where = { col: string; val: unknown } | { and: Where[] } | undefined;
+type Where =
+  | { col: string; val: unknown }
+  | { and: Where[] }
+  | { or: Where[] }
+  | { isNull: string }
+  | { lte: [string, Date] }
+  | undefined;
 function matches(row: Row, where: Where): boolean {
   if (!where) return true;
   if ("and" in where) return where.and.every((w) => matches(row, w));
+  if ("or" in where) return where.or.some((w) => matches(row, w));
+  if ("isNull" in where) return row[where.isNull] == null;
+  if ("lte" in where) {
+    const v = row[where.lte[0]];
+    return v instanceof Date && v.getTime() <= where.lte[1].getTime();
+  }
   return row[where.col] === where.val;
 }
 
@@ -70,15 +93,30 @@ function makeExecutor() {
       return {
         set(changes: Row) {
           return {
-            async where(where: Where) {
-              if (table.__name !== "businesses") return;
-              if (state.failNextBusinessUpdate) {
-                state.failNextBusinessUpdate = false;
-                throw new Error("database unavailable");
-              }
-              for (const b of state.businesses) {
-                if (matches(b, where)) Object.assign(b, changes);
-              }
+            where(where: Where) {
+              const run = (): Row[] => {
+                if (table.__name !== "businesses") return [];
+                if (state.beforeNextBusinessUpdate) {
+                  const hook = state.beforeNextBusinessUpdate;
+                  state.beforeNextBusinessUpdate = null;
+                  hook();
+                  // Committed by another transaction: survives our rollback.
+                  externalWrites.push(hook);
+                }
+                if (state.failNextBusinessUpdate) {
+                  state.failNextBusinessUpdate = false;
+                  throw new Error("database unavailable");
+                }
+                const hit = state.businesses.filter((b) => matches(b, where));
+                for (const b of hit) Object.assign(b, changes);
+                return hit.map((b) => ({ id: b.id }));
+              };
+              return {
+                returning: async () => run(),
+                then(res: (v: unknown) => unknown, rej: (e: unknown) => unknown) {
+                  return Promise.resolve().then(run).then(res, rej);
+                },
+              };
             },
           };
         },
@@ -86,6 +124,10 @@ function makeExecutor() {
     },
   };
 }
+
+// Writes made by "other requests" (see beforeNextBusinessUpdate). They are
+// separate transactions, so a rollback of ours must not undo them.
+const externalWrites: Array<() => void> = [];
 
 const mockDb = {
   query: {
@@ -111,6 +153,7 @@ const mockDb = {
     } catch (err) {
       state.businesses = snapshot.businesses;
       state.events = snapshot.events;
+      for (const write of externalWrites.splice(0)) write();
       throw err;
     }
   },
@@ -124,6 +167,9 @@ vi.mock("drizzle-orm", async (importOriginal) => {
     ...actual,
     eq: (col: string, val: unknown) => ({ col, val }),
     and: (...conds: Where[]) => ({ and: conds }),
+    or: (...conds: Where[]) => ({ or: conds }),
+    isNull: (col: string) => ({ isNull: col }),
+    lte: (col: string, val: Date) => ({ lte: [col, val] }),
   };
 });
 
@@ -150,6 +196,10 @@ vi.mock("../lib/auth", () => ({
 let idCounter = 0;
 vi.mock("../lib/id", () => ({ generateId: () => `evt_${++idCounter}` }));
 vi.mock("../lib/env", () => ({ getAllowedOrigins: () => true }));
+vi.mock("../lib/paystack", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/paystack")>();
+  return { ...actual, verifyTransaction: vi.fn() };
+});
 
 const SECRET = "sk_test_lifecycle_secret";
 const SCALE_CODE = "PLN_scale_test";
@@ -223,6 +273,8 @@ describe("Paystack subscription lifecycle webhooks", () => {
     state.businesses = [];
     state.events = [];
     state.failNextBusinessUpdate = false;
+    state.beforeNextBusinessUpdate = null;
+    externalWrites.length = 0;
   });
 
   afterAll(() => {
@@ -376,6 +428,32 @@ describe("Paystack subscription lifecycle webhooks", () => {
       expect(biz().subscriptionStatus).toBe("active");
     });
 
+    it.each(["subscription.not_renew", "subscription.disable"])(
+      "does not apply %s matched only by customer code without a plan code",
+      async (event) => {
+        state.businesses = [scaleBusiness()]; // no stored subscription code
+
+        const res = await send(await buildApp(), subEvent(event, { plan: undefined }));
+
+        expect(res.status).toBe(200);
+        expect(res.body).toMatchObject({
+          processed: false,
+          reason: "no plan code to confirm the customer match",
+        });
+        expect(biz()).toMatchObject({ subscriptionStatus: "active", cancelAtPeriodEnd: false });
+        expect(state.events).toHaveLength(0);
+      },
+    );
+
+    it("applies a cancellation without a plan code when the subscription code matches exactly", async () => {
+      state.businesses = [scaleBusiness({ billingSubscriptionCode: "SUB_1" })];
+
+      const res = await send(await buildApp(), subEvent("subscription.disable", { plan: undefined }));
+
+      expect(res.body).toMatchObject({ processed: true, changed: true });
+      expect(biz().subscriptionStatus).toBe("cancelled");
+    });
+
     it("accepts the subscription code nested under data.subscription", async () => {
       state.businesses = [scaleBusiness({ billingSubscriptionCode: "SUB_1" })];
 
@@ -443,6 +521,128 @@ describe("Paystack subscription lifecycle webhooks", () => {
     });
   });
 
+  describe("invoice.payment_failed dedupe", () => {
+    it("does not treat another business's failure as a duplicate when invoice_code is absent", async () => {
+      const due = new Date(Date.now() - 60_000);
+      state.businesses = [
+        scaleBusiness({ id: "biz_1", billingSubscriptionCode: "SUB_1", currentPeriodEnd: due }),
+        scaleBusiness({
+          id: "biz_2",
+          billingCustomerCode: "CUS_2",
+          billingSubscriptionCode: "SUB_2",
+          currentPeriodEnd: due,
+        }),
+      ];
+      const app = await buildApp();
+
+      // Neither event has invoice_code or created_at: the fallback parts are
+      // identical apart from the subscription, and must not collide.
+      await send(app, { event: "invoice.payment_failed", data: { subscription: { subscription_code: "SUB_1" } } });
+      await send(app, { event: "invoice.payment_failed", data: { subscription: { subscription_code: "SUB_2" } } });
+
+      expect(state.businesses.map((b) => b.subscriptionStatus)).toEqual(["past_due", "past_due"]);
+      expect(state.events.map((e) => e.dedupeKey)).toEqual([
+        "paystack:invoice.payment_failed:biz_1:SUB_1:na",
+        "paystack:invoice.payment_failed:biz_2:SUB_2:na",
+      ]);
+    });
+  });
+
+  describe("concurrent changes", () => {
+    it("rolls back a cancellation if the business changed after it was read, then applies it on retry", async () => {
+      state.businesses = [scaleBusiness({ currentPeriodEnd: new Date(Date.now() - DAY) })];
+      const app = await buildApp();
+      // Another request changes the business between our read and our write.
+      state.beforeNextBusinessUpdate = () => {
+        biz().subscriptionStatus = "past_due";
+      };
+
+      const first = await send(app, subEvent("subscription.disable"));
+      expect(first.status).toBe(500);
+      expect(state.events).toHaveLength(0); // dedupe row rolled back
+      expect(biz()).toMatchObject({ plan: "business", subscriptionStatus: "past_due" });
+
+      // Paystack's retry re-evaluates against the current state.
+      const retry = await send(app, subEvent("subscription.disable"));
+      expect(retry.status).toBe(200);
+      expect(biz()).toMatchObject({ plan: "free", subscriptionStatus: "cancelled" });
+    });
+  });
+
+  describe("activation transaction", () => {
+    const charge = () => ({
+      event: "charge.success",
+      data: {
+        reference: "olyxee_biz_1_1",
+        amount: 99900,
+        currency: "ZAR",
+        customer: { customer_code: "CUS_1" },
+        metadata: { businessId: "biz_1", plan: "business" },
+      },
+    });
+
+    it("rolls back the dedupe row when the business update fails, so the webhook retry activates", async () => {
+      state.businesses = [
+        scaleBusiness({ plan: "beta", subscriptionStatus: "beta", currentPeriodEnd: null }),
+      ];
+      const app = await buildApp();
+      state.failNextBusinessUpdate = true;
+
+      const first = await send(app, charge());
+      expect(first.status).toBe(500);
+      expect(state.events).toHaveLength(0);
+      expect(biz().plan).toBe("beta");
+
+      const retry = await send(app, charge());
+      expect(retry.status).toBe(200);
+      expect(retry.body).toMatchObject({ processed: true, activated: true });
+      expect(biz()).toMatchObject({ plan: "business", subscriptionStatus: "active" });
+      expect(state.events.map((e) => e.dedupeKey)).toEqual([
+        "paystack:charge.success:olyxee_biz_1_1",
+      ]);
+    });
+
+    it("rolls back on a failed update during browser verification, so the next verify activates", async () => {
+      state.businesses = [
+        scaleBusiness({ plan: "beta", subscriptionStatus: "beta", currentPeriodEnd: null }),
+      ];
+      const { verifyTransaction } = await import("../lib/paystack");
+      vi.mocked(verifyTransaction).mockResolvedValue({
+        status: "success",
+        reference: "olyxee_biz_1_2",
+        amountMinor: 99900,
+        currency: "ZAR",
+        customerCode: "CUS_1",
+        metadata: { businessId: "biz_1", plan: "business" },
+      });
+      const app = await buildApp();
+      state.failNextBusinessUpdate = true;
+
+      const first = await request(app).get("/billing/verify/olyxee_biz_1_2");
+      expect(first.status).toBe(502);
+      expect(state.events).toHaveLength(0);
+      expect(biz().plan).toBe("beta");
+
+      const second = await request(app).get("/billing/verify/olyxee_biz_1_2");
+      expect(second.status).toBe(200);
+      expect(second.body).toEqual({ status: "success", activated: true });
+      expect(biz()).toMatchObject({ plan: "business", subscriptionStatus: "active" });
+    });
+
+    it("treats a second activation of the same payment as a duplicate after a successful one", async () => {
+      state.businesses = [
+        scaleBusiness({ plan: "beta", subscriptionStatus: "beta", currentPeriodEnd: null }),
+      ];
+      const app = await buildApp();
+
+      await send(app, charge());
+      const again = await send(app, charge());
+
+      expect(again.body).toMatchObject({ processed: true, activated: false });
+      expect(state.events).toHaveLength(1);
+    });
+  });
+
   describe("invoice.update", () => {
     const paidInvoice = (overrides: Row = {}) => ({
       event: "invoice.update",
@@ -451,6 +651,7 @@ describe("Paystack subscription lifecycle webhooks", () => {
         status: "success",
         paid: true,
         amount: 99900,
+        currency: "ZAR",
         subscription: {
           subscription_code: "SUB_1",
           next_payment_date: new Date(Date.now() + 30 * DAY).toISOString(),
@@ -484,6 +685,39 @@ describe("Paystack subscription lifecycle webhooks", () => {
       await send(await buildApp(), paidInvoice({ amount: 100 }));
 
       expect(biz().subscriptionStatus).toBe("past_due");
+    });
+
+    it.each([
+      ["a missing amount", { amount: undefined }],
+      ["a missing currency", { currency: undefined }],
+      ["a non-ZAR currency", { currency: "USD" }],
+    ])("does not extend access for an invoice with %s", async (_label, overrides) => {
+      const periodEnd = new Date(Date.now() - DAY);
+      state.businesses = [
+        scaleBusiness({
+          billingSubscriptionCode: "SUB_1",
+          subscriptionStatus: "past_due",
+          currentPeriodEnd: periodEnd,
+        }),
+      ];
+
+      await send(await buildApp(), paidInvoice(overrides));
+
+      expect(biz().subscriptionStatus).toBe("past_due");
+      expect(biz().currentPeriodEnd).toEqual(periodEnd);
+    });
+
+    it("accepts the currency from data.transaction when not at the top level", async () => {
+      state.businesses = [
+        scaleBusiness({ billingSubscriptionCode: "SUB_1", subscriptionStatus: "past_due" }),
+      ];
+
+      await send(
+        await buildApp(),
+        paidInvoice({ currency: undefined, transaction: { reference: "r", currency: "ZAR" } }),
+      );
+
+      expect(biz().subscriptionStatus).toBe("active");
     });
 
     it("does not re-grant access to a cancelled subscription", async () => {
@@ -564,6 +798,29 @@ describe("subscription expiry", () => {
 
     expect(served.plan).toBe("business");
     expect(biz().plan).toBe("business");
+    expect(state.events).toHaveLength(0);
+  });
+
+  it("does not downgrade a business that re-purchased the same plan after it was read", async () => {
+    const { expireLapsedSubscription } = await import("../lib/subscription-lifecycle");
+    const lapsed = scaleBusiness({
+      subscriptionStatus: "cancelled",
+      cancelAtPeriodEnd: true,
+      currentPeriodEnd: new Date(Date.now() - 60_000),
+    });
+    // Stored row: re-purchased Scale (active, fresh period) after our snapshot.
+    state.businesses = [
+      scaleBusiness({
+        subscriptionStatus: "active",
+        cancelAtPeriodEnd: false,
+        currentPeriodEnd: new Date(Date.now() + 30 * DAY),
+      }),
+    ];
+
+    const served = await expireLapsedSubscription({ ...lapsed } as any);
+
+    expect(served.plan).toBe("business");
+    expect(biz()).toMatchObject({ plan: "business", subscriptionStatus: "active" });
     expect(state.events).toHaveLength(0);
   });
 });

@@ -108,6 +108,7 @@ export interface VerifyTransactionResult {
   status: string;
   reference: string;
   amountMinor: number;
+  currency: string | null;
   customerCode: string | null;
   metadata: Record<string, unknown> | null;
 }
@@ -120,6 +121,7 @@ export async function verifyTransaction(
       status: string;
       reference: string;
       amount: number;
+      currency?: string;
       customer?: { customer_code?: string };
       metadata?: Record<string, unknown>;
     };
@@ -128,6 +130,7 @@ export async function verifyTransaction(
     status: data.data.status,
     reference: data.data.reference,
     amountMinor: data.data.amount,
+    currency: typeof data.data.currency === "string" ? data.data.currency : null,
     customerCode: data.data.customer?.customer_code ?? null,
     metadata: data.data.metadata ?? null,
   };

@@ -1,5 +1,5 @@
 import { db, businessesTable, billingEventsTable } from "@workspace/db";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull, lte, or } from "drizzle-orm";
 import { generateId } from "./id";
 import { logger } from "./logger";
 
@@ -63,18 +63,30 @@ export async function expireLapsedSubscription<T extends ExpirableBusiness>(
   const changes = lapsedEntitlementChanges(business, now);
   if (!changes) return business;
   try {
-    await db.transaction(async (tx) => {
-      await tx
+    const expired = await db.transaction(async (tx) => {
+      // Re-check "lapsed" atomically in the UPDATE itself. A concurrent
+      // re-purchase (activatePlan) sets status "active", clears
+      // cancel_at_period_end and moves current_period_end into the future, so
+      // it no longer matches and is left untouched - even for the same plan.
+      const updated = await tx
         .update(businessesTable)
         .set(changes)
-        // Guard against a concurrent change (e.g. a new purchase) between the
-        // read and this write: only expire the plan we decided to expire.
         .where(
           and(
             eq(businessesTable.id, business.id),
             eq(businessesTable.plan, business.plan as "beta" | "free" | "pro" | "business"),
+            or(
+              eq(businessesTable.subscriptionStatus, "cancelled"),
+              eq(businessesTable.cancelAtPeriodEnd, true),
+            ),
+            or(
+              isNull(businessesTable.currentPeriodEnd),
+              lte(businessesTable.currentPeriodEnd, now),
+            ),
           ),
-        );
+        )
+        .returning({ id: businessesTable.id });
+      if (updated.length === 0) return false;
       await tx
         .insert(billingEventsTable)
         .values({
@@ -87,7 +99,12 @@ export async function expireLapsedSubscription<T extends ExpirableBusiness>(
           businessId: business.id,
         })
         .onConflictDoNothing();
+      return true;
     });
+    if (!expired) {
+      // State changed since it was read (e.g. re-purchased): nothing expired.
+      return business;
+    }
     logger.info(
       { businessId: business.id, previousPlan: business.plan },
       "Paid subscription period ended; downgraded to Starter",

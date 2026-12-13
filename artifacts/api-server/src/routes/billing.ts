@@ -1,6 +1,6 @@
 import { Router, type IRouter, type Request, type Response, type NextFunction } from "express";
 import { db, businessesTable, billingEventsTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import {
   isValidPlanId,
@@ -62,6 +62,24 @@ function isPlanActivatable(planId: string): boolean {
   if (getPlan(planId).active === false) return false;
   return isScaleBillingLive();
 }
+// All billing is in ZAR. A payment only counts for a plan when its currency is
+// ZAR and its amount (minor units) is present and exactly the plan price.
+// Missing values are treated as a mismatch, never as "skip the check".
+const BILLING_CURRENCY = "ZAR";
+
+function paymentMatchesPlan(
+  planId: string,
+  amount: unknown,
+  currency: unknown,
+): boolean {
+  if (!isValidPlanId(planId)) return false;
+  if (typeof amount !== "number" || !Number.isFinite(amount)) return false;
+  if (typeof currency !== "string" || currency.trim().toUpperCase() !== BILLING_CURRENCY) {
+    return false;
+  }
+  return amount === planAmountMinor(planId);
+}
+
 // Resolves the Paystack recurring plan code for a purchasable plan.
 // These codes are environment-specific: test plans for sandbox and live plans
 // for production. They are identifiers, not secrets.
@@ -200,8 +218,8 @@ router.get("/billing/verify/:reference", requireAuth, async (req: Request, res: 
     // Integrity: the amount actually paid must match the plan's price. Prevents
     // activating a paid plan off a cheaper/mismatched transaction whose metadata
     // happens to name that plan.
-    if (result.amountMinor !== planAmountMinor(metaPlan)) {
-      res.status(400).json({ error: "Transaction amount does not match plan" });
+    if (!paymentMatchesPlan(metaPlan, result.amountMinor, result.currency)) {
+      res.status(400).json({ error: "Transaction amount or currency does not match plan" });
       return;
     }
     // Computed per request: a module-level value would be frozen at cold start.
@@ -309,10 +327,10 @@ router.post("/billing/webhook", async (req: Request, res: Response) => {
   if (
     !isValidPlanId(plan) ||
     !isPlanActivatable(plan) ||
-    amount !== planAmountMinor(plan)
+    !paymentMatchesPlan(plan, amount, data.currency)
   ) {
     logger.warn(
-      { reference, businessId, plan, amount },
+      { reference, businessId, plan, amount, currency: data.currency },
       "Paystack charge.success webhook failed validation",
     );
     res.status(400).json({ error: "Payment does not match an activatable plan" });
@@ -380,24 +398,22 @@ function isUniqueViolation(err: unknown): boolean {
 
 // Records the billing event (unique dedupeKey) and flips the business to the
 // paid plan. Returns false if this event was already processed.
+//
+// The dedupe row and the business update are ONE transaction: if the update
+// fails, the dedupe row is rolled back too, so Paystack's retry (or the next
+// verify) activates the plan instead of being mistaken for a duplicate.
 async function activatePlan(p: ActivateParams): Promise<boolean> {
   try {
-    await db.insert(billingEventsTable).values({
-      id: generateId(),
-      dedupeKey: p.dedupeKey,
-      eventType: p.eventType,
-      reference: p.reference,
-      businessId: p.businessId,
-    });
-  } catch (err) {
-    // Already processed (by the webhook, a webhook retry, or an earlier
-    // verify): the unique dedupe key rejected the insert.
-    if (isUniqueViolation(err)) return false;
-    throw err;
-  }
-
-  await db
-    .update(businessesTable)
+    await db.transaction(async (tx) => {
+      await tx.insert(billingEventsTable).values({
+        id: generateId(),
+        dedupeKey: p.dedupeKey,
+        eventType: p.eventType,
+        reference: p.reference,
+        businessId: p.businessId,
+      });
+      await tx
+        .update(businessesTable)
     .set({
       plan: p.plan as "beta" | "free" | "pro" | "business",
       subscriptionStatus: "active",
@@ -412,8 +428,14 @@ async function activatePlan(p: ActivateParams): Promise<boolean> {
       currentPeriodStart: p.periodStart,
       currentPeriodEnd: p.periodEnd,
     })
-    .where(eq(businessesTable.id, p.businessId));
-
+        .where(eq(businessesTable.id, p.businessId));
+    });
+  } catch (err) {
+    // Already processed (by the webhook, a webhook retry, or an earlier
+    // verify): the unique dedupe key rejected the insert.
+    if (isUniqueViolation(err)) return false;
+    throw err;
+  }
   return true;
 }
 
@@ -533,13 +555,27 @@ async function findSubscriptionBusiness(
 // Records the event (unique dedupe key) and applies the business changes in
 // ONE transaction, so a failed update rolls back the dedupe row and Paystack's
 // retry is processed instead of being mistaken for a duplicate.
+//
+// Optimistic concurrency: the update only applies if the business still has
+// the plan / status / cancellation state the decision was based on. If a
+// concurrent change (e.g. a re-purchase) got there first, the whole event is
+// rolled back and a retryable error is thrown, so Paystack redelivers it and
+// it is re-evaluated against the current state.
+class ConcurrentBusinessChange extends Error {
+  constructor(businessId: string) {
+    super(`Business ${businessId} changed while a billing event was being applied`);
+    this.name = "ConcurrentBusinessChange";
+  }
+}
+
 async function applyBillingEvent(params: {
   dedupeKey: string;
   eventType: string;
   reference: string | null;
-  businessId: string;
+  business: Business;
   changes: BusinessChanges | null;
 }): Promise<boolean> {
+  const b = params.business;
   try {
     await db.transaction(async (tx) => {
       await tx.insert(billingEventsTable).values({
@@ -547,13 +583,22 @@ async function applyBillingEvent(params: {
         dedupeKey: params.dedupeKey,
         eventType: params.eventType,
         reference: params.reference,
-        businessId: params.businessId,
+        businessId: b.id,
       });
       if (params.changes && Object.keys(params.changes).length > 0) {
-        await tx
+        const updated = await tx
           .update(businessesTable)
           .set(params.changes)
-          .where(eq(businessesTable.id, params.businessId));
+          .where(
+            and(
+              eq(businessesTable.id, b.id),
+              eq(businessesTable.plan, b.plan),
+              eq(businessesTable.subscriptionStatus, b.subscriptionStatus),
+              eq(businessesTable.cancelAtPeriodEnd, b.cancelAtPeriodEnd),
+            ),
+          )
+          .returning({ id: businessesTable.id });
+        if (updated.length === 0) throw new ConcurrentBusinessChange(b.id);
       }
     });
     return true;
@@ -599,7 +644,9 @@ async function handleSubscriptionEvent(
 
   if (eventType === "subscription.not_renew") {
     if (!subCode) return skip(eventType, "missing subscription code");
-    const match = await findSubscriptionBusiness(data, { requirePlanCode: false });
+    // Without an exact subscription-code match, the plan code must confirm it:
+    // a customer can hold more than one Paystack subscription.
+    const match = await findSubscriptionBusiness(data, { requirePlanCode: true });
     if (!match.business) return skip(eventType, match.reason, subCode);
     const b = match.business;
     if (b.subscriptionStatus === "cancelled") {
@@ -627,7 +674,7 @@ async function handleSubscriptionEvent(
 
   if (eventType === "subscription.disable") {
     if (!subCode) return skip(eventType, "missing subscription code");
-    const match = await findSubscriptionBusiness(data, { requirePlanCode: false });
+    const match = await findSubscriptionBusiness(data, { requirePlanCode: true });
     if (!match.business) return skip(eventType, match.reason, subCode);
     const b = match.business;
     const changes: BusinessChanges = {
@@ -650,9 +697,13 @@ async function handleSubscriptionEvent(
     const match = await findSubscriptionBusiness(data, { requirePlanCode: false });
     if (!match.business) return skip(eventType, match.reason, subCode);
     const b = match.business;
+    // Scoped to the business: without an invoice code the fallback parts can
+    // be identical across businesses, which would wrongly mark one business's
+    // failure as a duplicate of another's.
     const invoiceKey =
-      str(data.invoice_code) ?? `${subCode ?? "nosub"}:${str(data.created_at) ?? "na"}`;
-    const dedupeKey = `paystack:invoice.payment_failed:${invoiceKey}`;
+      str(data.invoice_code) ??
+      `${subCode ?? "nosub"}:${str(data.created_at) ?? str(String(data.id ?? "")) ?? "na"}`;
+    const dedupeKey = `paystack:invoice.payment_failed:${b.id}:${invoiceKey}`;
     // Never touches the plan. Only an active subscription whose paid period
     // is due (or overdue) becomes past_due; a failure that predates a later
     // successful renewal (period end > 1 day away) is recorded, not applied.
@@ -680,11 +731,11 @@ async function handleSubscriptionEvent(
     if (!isValidPlanId(b.plan) || b.plan === "beta") {
       return record(eventType, dedupeKey, invoiceKey, b, null);
     }
-    const amount = typeof data.amount === "number" ? data.amount : null;
-    if (amount !== null && amount !== planAmountMinor(b.plan)) {
+    const currency = data.currency ?? data.transaction?.currency;
+    if (!paymentMatchesPlan(b.plan, data.amount, currency)) {
       logger.warn(
-        { businessId: b.id, amount, plan: b.plan },
-        "Paystack invoice.update amount does not match plan; not extending access",
+        { businessId: b.id, amount: data.amount, currency, plan: b.plan },
+        "Paystack invoice.update amount/currency missing or does not match plan; not extending access",
       );
       return record(eventType, dedupeKey, invoiceKey, b, null);
     }
@@ -724,7 +775,7 @@ async function record(
     dedupeKey,
     eventType,
     reference,
-    businessId: business.id,
+    business,
     changes,
   });
   if (!applied) return { processed: true, changed: false, duplicate: true };
