@@ -740,7 +740,7 @@ export default function OrderDetailPage() {
                       <div key={notif.id} className="flex items-start justify-between gap-3 p-3 border bg-muted/20">
                         <div className="min-w-0">
                           <p className="text-sm font-medium truncate">{notif.subject}</p>
-                          <p className="text-xs text-muted-foreground mt-0.5">To: {notif.recipient_email}</p>
+                          <p className="text-xs text-muted-foreground mt-0.5">To: {notif.recipient}</p>
                           <p className="text-xs text-muted-foreground">
                             {displayDate(notif.created_at, "MMM d, yyyy · HH:mm")}
                           </p>
