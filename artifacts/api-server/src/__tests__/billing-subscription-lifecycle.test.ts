@@ -1,0 +1,569 @@
+import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
+import crypto from "node:crypto";
+import express from "express";
+import request from "supertest";
+import { DrizzleQueryError } from "drizzle-orm";
+
+// ─── In-memory fake of the parts of drizzle the billing code uses ────────────
+// Rows are plain objects; `eq(col, val)` is mocked to a {col, val} predicate so
+// queries can be evaluated against the fake tables. Transactions snapshot and
+// roll back on error, like Postgres.
+
+type Row = Record<string, any>;
+const state: { businesses: Row[]; events: Row[]; failNextBusinessUpdate: boolean } = {
+  businesses: [],
+  events: [],
+  failNextBusinessUpdate: false,
+};
+
+const businessesTable = {
+  __name: "businesses",
+  id: "id",
+  plan: "plan",
+  billingSubscriptionCode: "billingSubscriptionCode",
+  billingCustomerCode: "billingCustomerCode",
+};
+const billingEventsTable = { __name: "billing_events", dedupeKey: "dedupeKey" };
+
+type Where = { col: string; val: unknown } | { and: Where[] } | undefined;
+function matches(row: Row, where: Where): boolean {
+  if (!where) return true;
+  if ("and" in where) return where.and.every((w) => matches(row, w));
+  return row[where.col] === where.val;
+}
+
+function wrappedUniqueViolation() {
+  return new DrizzleQueryError(
+    'insert into "billing_events"',
+    [],
+    Object.assign(new Error("duplicate key value violates unique constraint"), {
+      code: "23505",
+    }),
+  );
+}
+
+function makeExecutor() {
+  return {
+    insert(table: { __name: string }) {
+      return {
+        values(v: Row) {
+          const run = (ignoreConflict: boolean) => {
+            if (table.__name !== "billing_events") return;
+            if (state.events.some((e) => e.dedupeKey === v.dedupeKey)) {
+              if (ignoreConflict) return;
+              throw wrappedUniqueViolation();
+            }
+            state.events.push({ ...v });
+          };
+          return {
+            onConflictDoNothing: async () => run(true),
+            then(res: (v: unknown) => unknown, rej: (e: unknown) => unknown) {
+              return Promise.resolve()
+                .then(() => run(false))
+                .then(res, rej);
+            },
+          };
+        },
+      };
+    },
+    update(table: { __name: string }) {
+      return {
+        set(changes: Row) {
+          return {
+            async where(where: Where) {
+              if (table.__name !== "businesses") return;
+              if (state.failNextBusinessUpdate) {
+                state.failNextBusinessUpdate = false;
+                throw new Error("database unavailable");
+              }
+              for (const b of state.businesses) {
+                if (matches(b, where)) Object.assign(b, changes);
+              }
+            },
+          };
+        },
+      };
+    },
+  };
+}
+
+const mockDb = {
+  query: {
+    businessesTable: {
+      findFirst: async ({ where }: { where: Where }) =>
+        state.businesses.find((b) => matches(b, where)),
+      findMany: async ({ where }: { where: Where }) =>
+        state.businesses.filter((b) => matches(b, where)),
+    },
+    billingEventsTable: {
+      findFirst: async ({ where }: { where: Where }) =>
+        state.events.find((e) => matches(e, where)),
+    },
+  },
+  ...makeExecutor(),
+  async transaction(fn: (tx: ReturnType<typeof makeExecutor>) => Promise<unknown>) {
+    const snapshot = {
+      businesses: structuredClone(state.businesses),
+      events: structuredClone(state.events),
+    };
+    try {
+      return await fn(makeExecutor());
+    } catch (err) {
+      state.businesses = snapshot.businesses;
+      state.events = snapshot.events;
+      throw err;
+    }
+  },
+};
+
+vi.mock("@workspace/db", () => ({ db: mockDb, businessesTable, billingEventsTable }));
+
+vi.mock("drizzle-orm", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("drizzle-orm")>();
+  return {
+    ...actual,
+    eq: (col: string, val: unknown) => ({ col, val }),
+    and: (...conds: Where[]) => ({ and: conds }),
+  };
+});
+
+vi.mock("@workspace/plans", () => ({
+  isValidPlanId: (id: string) => ["beta", "free", "pro", "business"].includes(id),
+  isScaleBillingLive: () => true,
+  getPlan: (id: string) =>
+    ({
+      beta: { price: 0, active: true },
+      free: { price: 89, active: true },
+      pro: { price: 89, active: false },
+      business: { price: 999, active: true },
+    })[id as "beta" | "free" | "pro" | "business"],
+  SCALE_BILLING_START_LABEL: "30 September 2026",
+}));
+
+vi.mock("../lib/auth", () => ({
+  requireAuth: (req: express.Request, _res: express.Response, next: express.NextFunction) => {
+    (req as any).businessId = "biz_1";
+    next();
+  },
+}));
+
+let idCounter = 0;
+vi.mock("../lib/id", () => ({ generateId: () => `evt_${++idCounter}` }));
+vi.mock("../lib/env", () => ({ getAllowedOrigins: () => true }));
+
+const SECRET = "sk_test_lifecycle_secret";
+const SCALE_CODE = "PLN_scale_test";
+const STARTER_CODE = "PLN_starter_test";
+const DAY = 24 * 60 * 60 * 1000;
+
+async function buildApp() {
+  const app = express();
+  app.use(
+    express.json({
+      verify: (req, _res, buf) => {
+        (req as any).rawBody = buf;
+      },
+    }),
+  );
+  const { default: billingRouter } = await import("../routes/billing");
+  app.use(billingRouter);
+  return app;
+}
+
+function send(app: express.Express, body: unknown) {
+  const payload = JSON.stringify(body);
+  const signature = crypto.createHmac("sha512", SECRET).update(payload).digest("hex");
+  return request(app)
+    .post("/billing/webhook")
+    .set("x-paystack-signature", signature)
+    .set("Content-Type", "application/json")
+    .send(payload);
+}
+
+function scaleBusiness(overrides: Row = {}): Row {
+  return {
+    id: "biz_1",
+    plan: "business",
+    subscriptionStatus: "active",
+    billingCustomerCode: "CUS_1",
+    billingSubscriptionCode: null,
+    billingEmailToken: null,
+    cancelAtPeriodEnd: false,
+    subscriptionCancelledAt: null,
+    currentPeriodStart: new Date(Date.now() - 10 * DAY),
+    currentPeriodEnd: new Date(Date.now() + 20 * DAY),
+    ...overrides,
+  };
+}
+
+function subEvent(event: string, data: Row = {}) {
+  return {
+    event,
+    data: {
+      subscription_code: "SUB_1",
+      status: event === "subscription.disable" ? "cancelled" : "non-renewing",
+      customer: { customer_code: "CUS_1" },
+      plan: { plan_code: SCALE_CODE },
+      ...data,
+    },
+  };
+}
+
+const biz = () => state.businesses[0]!;
+
+describe("Paystack subscription lifecycle webhooks", () => {
+  const originalEnv = { ...process.env };
+
+  beforeEach(() => {
+    process.env.PAYSTACK_SECRET_KEY = SECRET;
+    process.env.ENABLE_TEST_BILLING = "1";
+    delete process.env.ENABLE_LIVE_BILLING;
+    process.env.PAYSTACK_SCALE_PLAN_CODE = SCALE_CODE;
+    process.env.PAYSTACK_STARTER_PLAN_CODE = STARTER_CODE;
+    state.businesses = [];
+    state.events = [];
+    state.failNextBusinessUpdate = false;
+  });
+
+  afterAll(() => {
+    process.env = originalEnv;
+  });
+
+  describe("subscription.not_renew", () => {
+    it("marks the subscription non-renewing but keeps Scale until the paid period ends", async () => {
+      state.businesses = [scaleBusiness()];
+      const periodEnd = biz().currentPeriodEnd;
+
+      const res = await send(await buildApp(), subEvent("subscription.not_renew"));
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ received: true, processed: true, changed: true });
+      expect(biz()).toMatchObject({
+        plan: "business",
+        subscriptionStatus: "active",
+        cancelAtPeriodEnd: true,
+        billingSubscriptionCode: "SUB_1",
+        currentPeriodEnd: periodEnd,
+      });
+      expect(biz().subscriptionCancelledAt).toBeInstanceOf(Date);
+      expect(state.events.map((e) => e.dedupeKey)).toEqual([
+        "paystack:subscription.not_renew:SUB_1",
+      ]);
+    });
+
+    it("ignores a duplicate delivery without changing the recorded cancellation", async () => {
+      state.businesses = [scaleBusiness()];
+      const app = await buildApp();
+
+      await send(app, subEvent("subscription.not_renew"));
+      const cancelledAt = biz().subscriptionCancelledAt;
+      const res = await send(app, subEvent("subscription.not_renew"));
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ received: true, processed: true, changed: false, duplicate: true });
+      expect(biz().subscriptionCancelledAt).toEqual(cancelledAt);
+      expect(biz().plan).toBe("business");
+      expect(state.events).toHaveLength(1);
+    });
+
+    it("downgrades to Starter at once if the paid period has already ended", async () => {
+      state.businesses = [scaleBusiness({ currentPeriodEnd: new Date(Date.now() - DAY) })];
+
+      await send(await buildApp(), subEvent("subscription.not_renew"));
+
+      expect(biz()).toMatchObject({
+        plan: "free",
+        subscriptionStatus: "cancelled",
+        cancelAtPeriodEnd: false,
+      });
+    });
+
+    it("does not reopen a subscription that was already disabled (out-of-order delivery)", async () => {
+      state.businesses = [scaleBusiness()];
+      const app = await buildApp();
+
+      await send(app, subEvent("subscription.disable"));
+      await send(app, subEvent("subscription.not_renew"));
+
+      expect(biz().subscriptionStatus).toBe("cancelled");
+      expect(biz().plan).toBe("business"); // paid period still running
+    });
+  });
+
+  describe("subscription.disable", () => {
+    it("cancels but keeps Scale access while paid time remains", async () => {
+      state.businesses = [scaleBusiness()];
+
+      const res = await send(await buildApp(), subEvent("subscription.disable"));
+
+      expect(res.status).toBe(200);
+      expect(biz()).toMatchObject({
+        plan: "business",
+        subscriptionStatus: "cancelled",
+        cancelAtPeriodEnd: true,
+      });
+      expect(biz().subscriptionCancelledAt).toBeInstanceOf(Date);
+    });
+
+    it("downgrades to Starter when the paid entitlement has expired", async () => {
+      state.businesses = [
+        scaleBusiness({
+          cancelAtPeriodEnd: true,
+          subscriptionCancelledAt: new Date(Date.now() - 30 * DAY),
+          currentPeriodEnd: new Date(Date.now() - 60_000),
+        }),
+      ];
+
+      await send(await buildApp(), subEvent("subscription.disable"));
+
+      expect(biz()).toMatchObject({
+        plan: "free",
+        subscriptionStatus: "cancelled",
+        cancelAtPeriodEnd: false,
+      });
+    });
+
+    it("ignores a duplicate disable delivery", async () => {
+      state.businesses = [scaleBusiness({ currentPeriodEnd: new Date(Date.now() - DAY) })];
+      const app = await buildApp();
+
+      await send(app, subEvent("subscription.disable"));
+      const res = await send(app, subEvent("subscription.disable"));
+
+      expect(res.body).toMatchObject({ processed: true, duplicate: true, changed: false });
+      expect(biz().plan).toBe("free");
+      expect(state.events).toHaveLength(1);
+    });
+
+    it("rolls back and returns 500 on a failed update so Paystack's retry is processed", async () => {
+      state.businesses = [scaleBusiness({ currentPeriodEnd: new Date(Date.now() - DAY) })];
+      const app = await buildApp();
+      state.failNextBusinessUpdate = true;
+
+      const first = await send(app, subEvent("subscription.disable"));
+      expect(first.status).toBe(500);
+      expect(state.events).toHaveLength(0); // dedupe row rolled back
+      expect(biz().plan).toBe("business");
+
+      const retry = await send(app, subEvent("subscription.disable"));
+      expect(retry.status).toBe(200);
+      expect(retry.body).toMatchObject({ processed: true, changed: true });
+      expect(biz().plan).toBe("free");
+    });
+  });
+
+  describe("matching safety", () => {
+    it("does not touch a business linked to a different live subscription", async () => {
+      state.businesses = [scaleBusiness({ billingSubscriptionCode: "SUB_NEW" })];
+
+      const res = await send(await buildApp(), subEvent("subscription.disable", { subscription_code: "SUB_OLD" }));
+
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ processed: false });
+      expect(biz().subscriptionStatus).toBe("active");
+      expect(state.events).toHaveLength(0);
+    });
+
+    it("does not cancel Scale on a customer-code match when the plan code is for Starter", async () => {
+      state.businesses = [scaleBusiness()];
+
+      const res = await send(
+        await buildApp(),
+        subEvent("subscription.disable", { plan: { plan_code: STARTER_CODE } }),
+      );
+
+      expect(res.body).toMatchObject({ processed: false });
+      expect(biz().subscriptionStatus).toBe("active");
+    });
+
+    it("accepts the subscription code nested under data.subscription", async () => {
+      state.businesses = [scaleBusiness({ billingSubscriptionCode: "SUB_1" })];
+
+      const res = await send(await buildApp(), {
+        event: "subscription.not_renew",
+        data: { subscription: { subscription_code: "SUB_1" } },
+      });
+
+      expect(res.body).toMatchObject({ processed: true, changed: true });
+      expect(biz().cancelAtPeriodEnd).toBe(true);
+    });
+  });
+
+  describe("subscription.create", () => {
+    it("links the subscription code and adopts Paystack's next payment date", async () => {
+      state.businesses = [scaleBusiness()];
+      const next = new Date(Date.now() + 30 * DAY).toISOString();
+
+      await send(
+        await buildApp(),
+        subEvent("subscription.create", { email_token: "tok_1", next_payment_date: next }),
+      );
+
+      expect(biz()).toMatchObject({
+        billingSubscriptionCode: "SUB_1",
+        billingEmailToken: "tok_1",
+        currentPeriodEnd: new Date(next),
+      });
+    });
+
+    it("replaces an ended subscription's code after a re-subscription", async () => {
+      state.businesses = [scaleBusiness({ billingSubscriptionCode: "SUB_OLD" })];
+      state.events = [{ dedupeKey: "paystack:subscription.disable:SUB_OLD" }];
+
+      await send(await buildApp(), subEvent("subscription.create", { subscription_code: "SUB_NEW" }));
+
+      expect(biz().billingSubscriptionCode).toBe("SUB_NEW");
+    });
+  });
+
+  describe("invoice.payment_failed", () => {
+    it("marks a due subscription past_due without removing the plan", async () => {
+      state.businesses = [
+        scaleBusiness({ billingSubscriptionCode: "SUB_1", currentPeriodEnd: new Date(Date.now() - 60_000) }),
+      ];
+
+      const res = await send(await buildApp(), {
+        event: "invoice.payment_failed",
+        data: { invoice_code: "INV_1", subscription: { subscription_code: "SUB_1" } },
+      });
+
+      expect(res.body).toMatchObject({ processed: true, changed: true });
+      expect(biz()).toMatchObject({ plan: "business", subscriptionStatus: "past_due" });
+    });
+
+    it("does not change state for a failure while the paid period is still far from ending", async () => {
+      state.businesses = [scaleBusiness({ billingSubscriptionCode: "SUB_1" })];
+
+      await send(await buildApp(), {
+        event: "invoice.payment_failed",
+        data: { invoice_code: "INV_1", subscription: { subscription_code: "SUB_1" } },
+      });
+
+      expect(biz().subscriptionStatus).toBe("active");
+    });
+  });
+
+  describe("invoice.update", () => {
+    const paidInvoice = (overrides: Row = {}) => ({
+      event: "invoice.update",
+      data: {
+        invoice_code: "INV_2",
+        status: "success",
+        paid: true,
+        amount: 99900,
+        subscription: {
+          subscription_code: "SUB_1",
+          next_payment_date: new Date(Date.now() + 30 * DAY).toISOString(),
+        },
+        ...overrides,
+      },
+    });
+
+    it("restores a past_due subscription and extends the paid period on a paid renewal", async () => {
+      state.businesses = [
+        scaleBusiness({
+          billingSubscriptionCode: "SUB_1",
+          subscriptionStatus: "past_due",
+          currentPeriodEnd: new Date(Date.now() - DAY),
+        }),
+      ];
+      const invoice = paidInvoice();
+
+      await send(await buildApp(), invoice);
+
+      expect(biz()).toMatchObject({
+        plan: "business",
+        subscriptionStatus: "active",
+        currentPeriodEnd: new Date(invoice.data.subscription.next_payment_date),
+      });
+    });
+
+    it("does not extend access when the amount does not match the plan", async () => {
+      state.businesses = [scaleBusiness({ billingSubscriptionCode: "SUB_1", subscriptionStatus: "past_due" })];
+
+      await send(await buildApp(), paidInvoice({ amount: 100 }));
+
+      expect(biz().subscriptionStatus).toBe("past_due");
+    });
+
+    it("does not re-grant access to a cancelled subscription", async () => {
+      state.businesses = [scaleBusiness({ billingSubscriptionCode: "SUB_1", subscriptionStatus: "cancelled" })];
+
+      await send(await buildApp(), paidInvoice());
+
+      expect(biz().subscriptionStatus).toBe("cancelled");
+    });
+  });
+
+  it("acknowledges a recurring charge.success that has no checkout metadata", async () => {
+    state.businesses = [scaleBusiness()];
+
+    const res = await send(await buildApp(), {
+      event: "charge.success",
+      data: { reference: "recurring_ref", amount: 99900, plan: { plan_code: SCALE_CODE } },
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ received: true, processed: false });
+    expect(state.events).toHaveLength(0);
+  });
+});
+
+describe("subscription expiry", () => {
+  beforeEach(() => {
+    state.businesses = [];
+    state.events = [];
+  });
+
+  it("decides expiry only once the paid period has ended", async () => {
+    const { lapsedEntitlementChanges } = await import("../lib/subscription-lifecycle");
+    const now = new Date();
+    const future = new Date(now.getTime() + DAY);
+    const past = new Date(now.getTime() - DAY);
+    const base = { plan: "business", subscriptionStatus: "active", cancelAtPeriodEnd: false };
+
+    expect(lapsedEntitlementChanges({ ...base, currentPeriodEnd: past }, now)).toBeNull();
+    expect(
+      lapsedEntitlementChanges({ ...base, cancelAtPeriodEnd: true, currentPeriodEnd: future }, now),
+    ).toBeNull();
+    expect(
+      lapsedEntitlementChanges({ ...base, cancelAtPeriodEnd: true, currentPeriodEnd: past }, now),
+    ).toEqual({ plan: "free", subscriptionStatus: "cancelled", cancelAtPeriodEnd: false });
+    expect(
+      lapsedEntitlementChanges({ ...base, subscriptionStatus: "cancelled", currentPeriodEnd: null }, now),
+    ).toEqual({ plan: "free", subscriptionStatus: "cancelled", cancelAtPeriodEnd: false });
+    expect(
+      lapsedEntitlementChanges(
+        { plan: "beta", subscriptionStatus: "beta", cancelAtPeriodEnd: false, currentPeriodEnd: null },
+        now,
+      ),
+    ).toBeNull();
+  });
+
+  it("downgrades a lapsed non-renewing Scale business on read, once", async () => {
+    const { expireLapsedSubscription } = await import("../lib/subscription-lifecycle");
+    state.businesses = [
+      scaleBusiness({ cancelAtPeriodEnd: true, currentPeriodEnd: new Date(Date.now() - 60_000) }),
+    ];
+
+    const served = await expireLapsedSubscription({ ...biz() } as any);
+    expect(served).toMatchObject({ plan: "free", subscriptionStatus: "cancelled" });
+    expect(biz()).toMatchObject({ plan: "free", subscriptionStatus: "cancelled", cancelAtPeriodEnd: false });
+    expect(state.events.map((e) => e.eventType)).toEqual(["subscription.expired"]);
+
+    // Already settled: a second read changes nothing.
+    await expireLapsedSubscription({ ...biz() } as any);
+    expect(state.events).toHaveLength(1);
+  });
+
+  it("keeps Scale on read while the non-renewing period is still paid", async () => {
+    const { expireLapsedSubscription } = await import("../lib/subscription-lifecycle");
+    state.businesses = [scaleBusiness({ cancelAtPeriodEnd: true })];
+
+    const served = await expireLapsedSubscription({ ...biz() } as any);
+
+    expect(served.plan).toBe("business");
+    expect(biz().plan).toBe("business");
+    expect(state.events).toHaveLength(0);
+  });
+});

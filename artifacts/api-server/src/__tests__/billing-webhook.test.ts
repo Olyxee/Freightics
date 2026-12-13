@@ -223,11 +223,18 @@ describe("POST /api/billing/webhook", () => {
         plan: "free",
         subscriptionStatus: "active",
         billingCustomerCode: "CUS_test",
-        billingSubscriptionCode: null,
+        cancelAtPeriodEnd: false,
+        subscriptionCancelledAt: null,
         currentPeriodStart: expect.any(Date),
         currentPeriodEnd: expect.any(Date),
       }),
     );
+
+    // No subscription code on the initial charge: the stored code (linked by
+    // subscription.create) must not be overwritten with null.
+    expect(
+      (updateSet.mock.calls[0] as unknown[])[0] as Record<string, unknown>,
+    ).not.toHaveProperty("billingSubscriptionCode");
 
     const savedValues = (updateSet.mock.calls[0] as unknown[])[0] as {
       currentPeriodStart: Date;
