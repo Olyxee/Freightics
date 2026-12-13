@@ -336,6 +336,18 @@ interface ActivateParams {
   periodEnd: Date;
 }
 
+// True for a PostgreSQL unique violation (23505). Drizzle wraps driver errors
+// in DrizzleQueryError, which carries no `code` itself; the pg error is on
+// `cause`, so walk the chain (same approach as lib/id.ts isPrefixConflict).
+function isUniqueViolation(err: unknown): boolean {
+  let cur = err as { code?: unknown; cause?: unknown } | undefined;
+  for (let i = 0; i < 6 && cur; i++) {
+    if (cur.code === "23505") return true;
+    cur = cur.cause as typeof cur;
+  }
+  return false;
+}
+
 // Records the billing event (unique dedupeKey) and flips the business to the
 // paid plan. Returns false if this event was already processed.
 async function activatePlan(p: ActivateParams): Promise<boolean> {
@@ -348,9 +360,9 @@ async function activatePlan(p: ActivateParams): Promise<boolean> {
       businessId: p.businessId,
     });
   } catch (err) {
-    const code = (err as { code?: string }).code;
-
-    if (code === "23505") return false;
+    // Already processed (by the webhook, a webhook retry, or an earlier
+    // verify): the unique dedupe key rejected the insert.
+    if (isUniqueViolation(err)) return false;
     throw err;
   }
 

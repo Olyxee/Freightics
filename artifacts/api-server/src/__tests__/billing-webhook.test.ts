@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
 import crypto from "node:crypto";
 import express from "express";
 import request from "supertest";
+import { DrizzleQueryError } from "drizzle-orm";
 
 const mockDb = {
   insert: vi.fn(),
@@ -60,6 +61,22 @@ vi.mock("../lib/paystack", async (importOriginal) => {
 });
 
 const TEST_SECRET_KEY = "sk_test_test_secret_key";
+
+// What drizzle-orm (node-postgres) actually throws on a unique violation: a
+// DrizzleQueryError with no `code` of its own, wrapping the pg error as `cause`.
+function wrappedUniqueViolation() {
+  const pgError = Object.assign(
+    new Error(
+      'duplicate key value violates unique constraint "billing_events_dedupe_key_key"',
+    ),
+    { code: "23505", constraint: "billing_events_dedupe_key_key" },
+  );
+  return new DrizzleQueryError(
+    'insert into "billing_events" ("id", "dedupe_key", "event_type", "reference", "business_id") values ($1, $2, $3, $4, $5)',
+    [],
+    pgError,
+  );
+}
 
 function makeInsertChain() {
   return { values: vi.fn(() => Promise.resolve()) };
@@ -212,7 +229,10 @@ describe("POST /api/billing/webhook", () => {
       }),
     );
 
-    const savedValues = updateSet.mock.calls[0][0];
+    const savedValues = (updateSet.mock.calls[0] as unknown[])[0] as {
+      currentPeriodStart: Date;
+      currentPeriodEnd: Date;
+    };
 
     expect((savedValues.currentPeriodEnd as Date).getTime()).toBeGreaterThan(
       (savedValues.currentPeriodStart as Date).getTime(),
@@ -225,9 +245,7 @@ describe("POST /api/billing/webhook", () => {
     const signature = signPayload(payload);
 
     mockDb.insert.mockReturnValue({
-      values: vi.fn(() =>
-        Promise.reject(Object.assign(new Error("duplicate"), { code: "23505" })),
-      ),
+      values: vi.fn(() => Promise.reject(wrappedUniqueViolation())),
     });
 
     const res = await request(app)
@@ -376,5 +394,85 @@ describe("POST /api/billing/webhook", () => {
       processed: false,
     });
     expect(mockDb.insert).not.toHaveBeenCalled();
+  });
+});
+describe("GET /api/billing/verify/:reference", () => {
+  const originalEnv = { ...process.env };
+  const reference = "olyxee_biz_test_123";
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    process.env.PAYSTACK_SECRET_KEY = TEST_SECRET_KEY;
+    process.env.ENABLE_TEST_BILLING = "1";
+    delete process.env.ENABLE_LIVE_BILLING;
+
+    mockIsScaleBillingLive.mockReturnValue(true);
+    mockDb.insert.mockReturnValue(makeInsertChain());
+    mockDb.update.mockReturnValue(makeUpdateChain());
+
+    const { verifyTransaction } = await import("../lib/paystack");
+    vi.mocked(verifyTransaction).mockResolvedValue({
+      status: "success",
+      reference,
+      amountMinor: 8900,
+      customerCode: "CUS_test",
+      metadata: { businessId: "biz_test", plan: "free" },
+    });
+  });
+
+  afterAll(() => {
+    process.env = originalEnv;
+  });
+
+  it("activates the plan on first verification", async () => {
+    const app = await buildApp();
+
+    const res = await request(app).get(`/billing/verify/${reference}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ status: "success", activated: true });
+    expect(mockDb.insert.mock.results[0]?.value?.values).toHaveBeenCalledWith(
+      expect.objectContaining({
+        dedupeKey: `paystack:charge.success:${reference}`,
+        eventType: "transaction.verify",
+      }),
+    );
+    expect(mockDb.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns success without re-activating when the webhook already processed the payment", async () => {
+    const app = await buildApp();
+    mockDb.insert.mockReturnValue({
+      values: vi.fn(() => Promise.reject(wrappedUniqueViolation())),
+    });
+
+    const res = await request(app).get(`/billing/verify/${reference}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ status: "success", activated: false });
+    expect(mockDb.update).not.toHaveBeenCalled();
+  });
+
+  it("still returns 502 for a wrapped database error that is not a duplicate", async () => {
+    const app = await buildApp();
+    mockDb.insert.mockReturnValue({
+      values: vi.fn(() =>
+        Promise.reject(
+          new DrizzleQueryError(
+            "insert into billing_events",
+            [],
+            Object.assign(new Error('relation "billing_events" does not exist'), {
+              code: "42P01",
+            }),
+          ),
+        ),
+      ),
+    });
+
+    const res = await request(app).get(`/billing/verify/${reference}`);
+
+    expect(res.status).toBe(502);
+    expect(res.body).toEqual({ error: "Could not verify transaction" });
+    expect(mockDb.update).not.toHaveBeenCalled();
   });
 });
