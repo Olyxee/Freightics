@@ -130,7 +130,7 @@ function CreateOrderDialog({ onSuccess, businessId }: { onSuccess: () => void; b
   // Per-step completeness so "Next" only enables once the step is valid.
   const step1Ok = !!form.customerId;
   const step2Ok = !!form.transportMode && !!form.origin.trim() && !!form.destination.trim() && !!form.cargoType.trim() && !!form.serviceRequired.trim() && boxesValid;
-  const step3Ok = !!form.jobNumber.trim() && (!isPrepaid || !!form.invoiceSubtotal);
+  const step3Ok = !!form.jobNumber.trim() && (!isPrepaid || invoiceTotal > 0);
   const STEP_LABELS = ["Customer", "Shipment", "Billing"];
   const STEP_SUBTITLES = ["Who is this Job for?", "Where's it going and what's inside?", "Reference and how it's billed"];
   // Clean, Apple-style field: tall, soft-filled, gentle focus.
@@ -145,8 +145,8 @@ function CreateOrderDialog({ onSuccess, businessId }: { onSuccess: () => void; b
       toast.error("Please select a transport mode");
       return;
     }
-    if (isPrepaid && !form.invoiceSubtotal) {
-      toast.error("Enter the invoice subtotal for a prepaid Job");
+    if (isPrepaid && invoiceTotal <= 0) {
+      toast.error("Invoice total must be greater than 0 for a prepaid Job");
       return;
     }
     createMutation.mutate(

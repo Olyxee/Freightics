@@ -312,7 +312,7 @@ export default function OrderDetailPage() {
     finally { setSavingSupplierTracking(false); }
   };
   const createInvoice = async (send = false) => {
-    if (!id || !invoiceSubtotal.trim()) return;
+    if (!id || !invoiceSubtotal.trim()) return; if ((Number(invoiceSubtotal) || 0) + (Number(invoiceCharges) || 0) <= 0) { toast.error("Invoice total must be greater than 0."); return; }
     setCreatingInvoice(true);
     try {
       const invoice = await apiFetch<{id:string}>("/api/invoices", { method: "POST", body: { orderId: id, subtotal: invoiceSubtotal, additionalCharges: invoiceCharges, currency: "ZAR" } });

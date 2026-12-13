@@ -191,6 +191,16 @@ describe("POST /orders — transport mode requirements", () => {
     expect(res.body.transportMode).toBe("SEA");
   });
 
+  it("rejects a prepaid job whose invoice total is 0", async () => {
+    mockDb.query.customersTable.findFirst.mockResolvedValue(CUSTOMER);
+    mockDb.query.businessesTable.findFirst.mockResolvedValue(LOGISTICS_BIZ);
+    const app = await buildApp();
+    const res = await request(app)
+      .post("/orders")
+      .send({ customerId: "cust_1", jobNumber: "JOB-1", billingType: "PREPAID", transportMode: "SEA", cargoType: "Handbags", serviceRequired: "Customs", weight: "1.5 kg", invoiceSubtotal: "0", invoiceAdditionalCharges: "0" });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe("Invoice total must be greater than 0.");
+  });
   it("rejects invalid transportMode values at the schema layer", async () => {
     mockDb.query.customersTable.findFirst.mockResolvedValue(CUSTOMER);
     mockDb.query.businessesTable.findFirst.mockResolvedValue(LOGISTICS_BIZ);
