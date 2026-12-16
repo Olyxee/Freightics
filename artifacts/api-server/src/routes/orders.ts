@@ -52,9 +52,11 @@ export function isLogisticsBusiness(industry: string | null | undefined): boolea
 }
 
 const router = Router();
+const MAX_BOX_WEIGHT_KG = 30000;
+const MAX_INVOICE_AMOUNT = 10000000;
 const SupplierTrackingBody = z.object({ supplierTrackingNumber: z.string().trim().min(2).max(200) });
 const ShipmentBoxBody = z.object({
-  weightKg: z.number().positive().max(100000),
+  weightKg: z.number().positive().max(MAX_BOX_WEIGHT_KG, "Box weight cannot exceed 30,000 kg."),
   lengthCm: z.number().positive().max(100000).optional(),
   widthCm: z.number().positive().max(100000).optional(),
   heightCm: z.number().positive().max(100000).optional(),
@@ -390,6 +392,10 @@ router.post("/orders", requireAuth, async (req, res) => {
     }
     if (isPrepaid && subtotal + additionalCharges <= 0) {
       res.status(400).json({ error: "Invoice total must be greater than 0." });
+      return;
+    }
+    if (isPrepaid && subtotal + additionalCharges > MAX_INVOICE_AMOUNT) {
+      res.status(400).json({ error: "Invoice total cannot exceed ZAR 10,000,000." });
       return;
     }
     if (rawJobCost && (!Number.isFinite(jobCost) || jobCost < 0)) {
