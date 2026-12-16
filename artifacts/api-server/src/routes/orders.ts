@@ -273,6 +273,18 @@ router.get("/orders", requireAuth, async (req, res) => {
   }
 });
 
+// Job Numbers of Jobs that were deleted. The delete handler records the number
+// in its DELETE_ORDER audit entry, so a deleted number stays "taken" and is
+// never suggested or accepted again.
+async function deletedJobNumbers(businessId: string): Promise<string[]> {
+  const rows = await db
+    .select({ metadata: auditLogsTable.metadata })
+    .from(auditLogsTable)
+    .where(and(eq(auditLogsTable.businessId, businessId), eq(auditLogsTable.action, "DELETE_ORDER")));
+  return rows
+    .map((row) => (row.metadata as { jobNumber?: unknown } | null)?.jobNumber)
+    .filter((value): value is string => typeof value === "string" && value.length > 0);
+}
 router.get("/orders/next-job-number", requireAuth, async (req, res) => {
   try {
     const businessId = (req as any).businessId;
@@ -282,7 +294,8 @@ router.get("/orders/next-job-number", requireAuth, async (req, res) => {
     ]);
     if (!business) { res.status(404).json({ error: "Business not found" }); return; }
 
-    const highestSequence = jobs.reduce((highest, job) => {
+    const deletedNumbers = await deletedJobNumbers(businessId);
+    const highestSequence = [...jobs, ...deletedNumbers.map((jobNumber) => ({ jobNumber }))].reduce((highest, job) => {
       const match = job.jobNumber?.match(/^[A-Z0-9]+-(\d+)-(\d{4})$/i);
       return match ? Math.max(highest, Number(match[1])) : highest;
     }, 0);
@@ -334,7 +347,8 @@ router.post("/orders", requireAuth, async (req, res) => {
         eq(ordersTable.jobNumber, jobNumber),
       ),
     });
-    if (jobNumberClash) {
+    const deletedClash = !jobNumberClash && (await deletedJobNumbers(businessId)).some((n) => n.toLowerCase() === jobNumber.toLowerCase());
+    if (jobNumberClash || deletedClash) {
       res.status(409).json({ error: `Job Number "${jobNumber}" is already in use. Enter a unique Job Number.` });
       return;
     }
@@ -741,7 +755,7 @@ router.delete("/orders/:orderId", requireAuth, async (req, res) => {
       await tx.update(ordersTable).set({invoiceId:null}).where(and(eq(ordersTable.id,orderId),eq(ordersTable.businessId,businessId)));
       await tx.delete(invoicesTable).where(and(eq(invoicesTable.orderId,orderId),eq(invoicesTable.businessId,businessId)));
       await tx.delete(ordersTable).where(and(eq(ordersTable.id,orderId),eq(ordersTable.businessId,businessId)));
-      await tx.insert(auditLogsTable).values({id:generateId(),businessId,userId,action:"DELETE_ORDER",entityType:"order",entityId:orderId,metadata:{trackingId:order.trackingId,orderReference:order.orderReference,invoiceId:order.invoiceId}});
+      await tx.insert(auditLogsTable).values({id:generateId(),businessId,userId,action:"DELETE_ORDER",entityType:"order",entityId:orderId,metadata:{trackingId:order.trackingId,jobNumber:order.jobNumber,orderReference:order.orderReference,invoiceId:order.invoiceId}});
     });
     res.status(204).send();
   } catch(err){req.log.error({err},"Failed to delete order");res.status(500).json({error:"Internal server error"});}
