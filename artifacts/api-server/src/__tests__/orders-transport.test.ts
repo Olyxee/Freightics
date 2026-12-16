@@ -121,6 +121,9 @@ function insertChainPlain() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Default: no deleted-Job audit entries. Tests that need other rows override this.
+  mockDb.select.mockReset();
+  mockDb.select.mockReturnValue({ from: vi.fn(() => ({ where: vi.fn(async () => []) })) } as any);
   mockDb.query.invoicesTable.findFirst.mockResolvedValue({ id: "inv_1", status: "paid" });
 });
 
@@ -200,6 +203,37 @@ describe("POST /orders — transport mode requirements", () => {
       .send({ customerId: "cust_1", jobNumber: "JOB-1", billingType: "PREPAID", transportMode: "SEA", cargoType: "Handbags", serviceRequired: "Customs", weight: "1.5 kg", invoiceSubtotal: "0", invoiceAdditionalCharges: "0" });
     expect(res.status).toBe(400);
     expect(res.body.error).toBe("Invoice total must be greater than 0.");
+  });
+  it("does not suggest a Job Number that belongs to a deleted Job", async () => {
+    mockDb.query.businessesTable.findFirst.mockResolvedValue({
+      ...LOGISTICS_BIZ,
+      name: "Freight Solutions Logistics (Pty) Ltd",
+    });
+    const existingJobs = [{ jobNumber: "FSL-0001-2026" }, { jobNumber: "FSL-0002-2026" }];
+    const deletedJobLogs = [{ metadata: { jobNumber: "FSL-0003-2026" } }];
+    mockDb.select
+      .mockReturnValueOnce({ from: vi.fn(() => ({ where: vi.fn(async () => existingJobs) })) } as any)
+      .mockReturnValueOnce({ from: vi.fn(() => ({ where: vi.fn(async () => deletedJobLogs) })) } as any);
+    const app = await buildApp();
+    const res = await request(app).get("/orders/next-job-number");
+    expect(res.status).toBe(200);
+    expect(res.body.sequence).toBe(4);
+  });
+
+  it("rejects a Job Number that belonged to a deleted Job", async () => {
+    mockDb.query.customersTable.findFirst.mockResolvedValue(CUSTOMER);
+    mockDb.query.businessesTable.findFirst.mockResolvedValue(LOGISTICS_BIZ);
+    mockDb.query.ordersTable.findFirst.mockResolvedValue(undefined);
+    mockDb.select.mockReturnValue({
+      from: vi.fn(() => ({ where: vi.fn(async () => [{ metadata: { jobNumber: "JOB-1" } }]) })),
+    } as any);
+    const app = await buildApp();
+    const res = await request(app)
+      .post("/orders")
+      .send({ customerId: "cust_1", jobNumber: "job-1", billingType: "PREPAID", transportMode: "SEA", cargoType: "Handbags", serviceRequired: "Customs", weight: "1.5 kg", invoiceSubtotal: "600" });
+    mockDb.select.mockReset();
+    expect(res.status).toBe(409);
+    expect(res.body.error).toContain("already in use");
   });
   it("rejects invalid transportMode values at the schema layer", async () => {
     mockDb.query.customersTable.findFirst.mockResolvedValue(CUSTOMER);
