@@ -235,6 +235,29 @@ describe("POST /orders — transport mode requirements", () => {
     expect(res.status).toBe(409);
     expect(res.body.error).toContain("already in use");
   });
+  it("rejects a prepaid invoice total above ZAR 10,000,000", async () => {
+    mockDb.query.customersTable.findFirst.mockResolvedValue(CUSTOMER);
+    mockDb.query.businessesTable.findFirst.mockResolvedValue(LOGISTICS_BIZ);
+    const app = await buildApp();
+    const res = await request(app)
+      .post("/orders")
+      .send({ customerId: "cust_1", jobNumber: "JOB-1", billingType: "PREPAID", transportMode: "SEA", cargoType: "Handbags", serviceRequired: "Customs", weight: "1.5 kg", invoiceSubtotal: "10000001" });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe("Invoice total cannot exceed ZAR 10,000,000.");
+  });
+
+  it("rejects a box weight above 30,000 kg", async () => {
+    mockDb.query.customersTable.findFirst.mockResolvedValue(CUSTOMER);
+    mockDb.query.businessesTable.findFirst.mockResolvedValue(LOGISTICS_BIZ);
+    const app = await buildApp();
+    const res = await request(app)
+      .post("/orders")
+      .send({ customerId: "cust_1", jobNumber: "JOB-1", billingType: "PREPAID", transportMode: "SEA", cargoType: "Handbags", serviceRequired: "Customs", weight: "1.5 kg", invoiceSubtotal: "600", shipmentBoxes: [{ weightKg: 30001 }] });
+    expect(res.status).toBe(400);
+    expect(res.body.details).toEqual(
+      expect.arrayContaining([expect.objectContaining({ message: "Box weight cannot exceed 30,000 kg." })]),
+    );
+  });
   it("rejects invalid transportMode values at the schema layer", async () => {
     mockDb.query.customersTable.findFirst.mockResolvedValue(CUSTOMER);
     mockDb.query.businessesTable.findFirst.mockResolvedValue(LOGISTICS_BIZ);
