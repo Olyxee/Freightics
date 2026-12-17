@@ -16,6 +16,7 @@ import {
 } from "@workspace/db";
 import { eq, and, ilike, or, desc, inArray, sql } from "drizzle-orm";
 import { requireAuth } from "../lib/auth";
+import { getPublicTrackingBase } from "../lib/public-urls";
 import { companyAcronym, generateId, generateTrackingId, resolveTrackingPrefix } from "../lib/id";
 import { sendStatusEmail, buildEmailBody, sendInvoiceEmail } from "../lib/email";
 import { getMonthlyEmailUsage } from "../lib/email-usage";
@@ -160,9 +161,7 @@ function invoiceDueDate(paymentTerms: string | null | undefined, issueDate = new
 // website link to their own /track page; businesses without one fall back to
 // the Olyxee-hosted tracking page so the email link always works even when
 // the business has no site of its own.
-const HOSTED_TRACKING_BASE = (
-  process.env.PUBLIC_TRACKING_URL || "https://freightics.olyxee.com"
-).replace(/\/$/, "");
+const HOSTED_TRACKING_BASE = getPublicTrackingBase();
 
 function buildTrackingLink(_websiteUrl: string, trackingId: string): string {
   // Customer tracking always points at the platform's own public tracking page

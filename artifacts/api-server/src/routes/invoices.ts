@@ -3,6 +3,7 @@ import { z } from "zod";
 import { and, desc, eq } from "drizzle-orm";
 import { db, invoicesTable, ordersTable, customersTable, businessesTable, trackingEventsTable, auditLogsTable, jobCostsTable, emailNotificationsTable } from "@workspace/db";
 import { requireAuth } from "../lib/auth";
+import { getPublicTrackingBase } from "../lib/public-urls";
 import { generateId } from "../lib/id";
 import { canConfirmInvoicePaid } from "../lib/invoice-workflow";
 import { sendInvoiceEmail } from "../lib/email";
@@ -227,7 +228,7 @@ async function updateStatus(req:any,res:any,status:"sent"|"paid"){
   });
   let smsStatus:"sent"|"failed"|"skipped"|"limit_reached"="skipped";
   if(status==="paid"&&order&&customer&&business){
-    const trackingBase=(process.env.PUBLIC_TRACKING_URL||"https://freightics.olyxee.com").replace(/\/$/,"");
+    const trackingBase=getPublicTrackingBase();
     try{
       const sms=await sendOrderSms({
         orderId:order.id,
