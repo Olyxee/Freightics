@@ -161,7 +161,7 @@ function invoiceDueDate(paymentTerms: string | null | undefined, issueDate = new
 // the Olyxee-hosted tracking page so the email link always works even when
 // the business has no site of its own.
 const HOSTED_TRACKING_BASE = (
-  process.env.PUBLIC_TRACKING_URL || "https://logistics.olyxee.com"
+  process.env.PUBLIC_TRACKING_URL || "https://freightics.olyxee.com"
 ).replace(/\/$/, "");
 
 function buildTrackingLink(_websiteUrl: string, trackingId: string): string {

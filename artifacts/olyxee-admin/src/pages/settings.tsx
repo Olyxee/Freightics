@@ -1482,7 +1482,7 @@ function TrackingCustomizationSection() {
     if (!idTouched) setExampleId(`${effectivePrefix}-K7M-9X2A`);
   }, [effectivePrefix, idTouched]);
 
-  const cleanBase = base.trim().replace(/\/+$/, "") || "https://logistics.olyxee.com";
+  const cleanBase = base.trim().replace(/\/+$/, "") || "https://freightics.olyxee.com";
   const cleanId = exampleId.trim() || `${effectivePrefix}-K7M-9X2A`;
   const snippets = useMemo(
     () => buildSnippets(cleanBase, cleanId, businessName || "Your Store", primaryColor || "#DC2626"),
@@ -1870,7 +1870,7 @@ function TrackingCustomizationSection() {
                 onChange={(e) => { setBaseTouched(true); setBase(e.target.value); }}
                 className="h-11 font-mono text-sm"
                 spellCheck={false}
-                placeholder="https://logistics.olyxee.com"
+                placeholder="https://freightics.olyxee.com"
               />
             </SectionRow>
 
