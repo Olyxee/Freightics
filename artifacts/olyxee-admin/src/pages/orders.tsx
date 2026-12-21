@@ -62,6 +62,8 @@ function CreateOrderDialog({ onSuccess, businessId }: { onSuccess: () => void; b
     cargoType: "", serviceRequired: "", origin: "China", destination: "South Africa",
     invoiceSubtotal: "", invoiceAdditionalCharges: "0", jobCost: "",
   }));
+  // Plain digits with thousands separators, never scientific notation (e.g. "1e+46").
+  const formatNumber = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
   const emptyBox = () => ({ weight: "", length: "", width: "", height: "" });
   const [boxes, setBoxes] = useState([emptyBox()]);
   const createMutation = useCreateOrder();
@@ -112,7 +114,8 @@ function CreateOrderDialog({ onSuccess, businessId }: { onSuccess: () => void; b
   }, [open]);
 
   const isPrepaid = form.billingType === "PREPAID";
-  const boxesValid = boxes.every(box => {
+  const weightTooHigh = boxes.some(box => Number(box.weight) > 30000);
+  const boxesValid = !weightTooHigh && boxes.every(box => {
     const dimensions = [box.length, box.width, box.height];
     const dimensionCount = dimensions.filter(Boolean).length;
     return Number(box.weight) > 0 && (dimensionCount === 0 || dimensionCount === 3);
@@ -129,8 +132,8 @@ function CreateOrderDialog({ onSuccess, businessId }: { onSuccess: () => void; b
     : `${shipmentBoxes.length} boxes`;
   // Per-step completeness so "Next" only enables once the step is valid.
   const step1Ok = !!form.customerId;
-  const step2Ok = !!form.transportMode && !!form.origin.trim() && !!form.destination.trim() && !!form.cargoType.trim() && !!form.serviceRequired.trim() && boxesValid;
-  const step3Ok = !!form.jobNumber.trim() && (!isPrepaid || !!form.invoiceSubtotal);
+  const step2Ok = !weightTooHigh && !!form.transportMode && !!form.origin.trim() && !!form.destination.trim() && !!form.cargoType.trim() && !!form.serviceRequired.trim() && boxesValid;
+  const step3Ok = !!form.jobNumber.trim() && (!isPrepaid || (invoiceTotal > 0 && invoiceTotal <= 10000000));
   const STEP_LABELS = ["Customer", "Shipment", "Billing"];
   const STEP_SUBTITLES = ["Who is this Job for?", "Where's it going and what's inside?", "Reference and how it's billed"];
   // Clean, Apple-style field: tall, soft-filled, gentle focus.
@@ -145,8 +148,10 @@ function CreateOrderDialog({ onSuccess, businessId }: { onSuccess: () => void; b
       toast.error("Please select a transport mode");
       return;
     }
-    if (isPrepaid && !form.invoiceSubtotal) {
-      toast.error("Enter the invoice subtotal for a prepaid Job");
+    if (shipmentBoxes.some(box => box.weightKg > 30000)) { toast.error("Box weight cannot exceed 30,000 kg."); return; }
+    if (invoiceTotal > 10000000) { toast.error("Invoice total cannot exceed ZAR 10,000,000."); return; }
+    if (isPrepaid && invoiceTotal <= 0) {
+      toast.error("Invoice total must be greater than 0 for a prepaid Job");
       return;
     }
     createMutation.mutate(
@@ -290,8 +295,8 @@ function CreateOrderDialog({ onSuccess, businessId }: { onSuccess: () => void; b
             </div>
             <div className="space-y-3 rounded-2xl border border-border/70 bg-muted/20 p-4">
               <div className="flex items-start justify-between gap-4">
-                <div><Label className="text-[13px] font-medium">Boxes</Label><p className="mt-1 text-xs text-muted-foreground">Add each piece. Dimensions are optional and use centimetres.</p></div>
-                <div className="shrink-0 text-right"><p className="text-sm font-semibold">{boxes.length} {boxes.length === 1 ? "box" : "boxes"}</p><p className="text-xs text-muted-foreground">{boxesValid ? `${Number(totalWeight.toFixed(2))} kg total` : "Add weights"}</p></div>
+                <div><Label className="text-[13px] font-medium">Boxes</Label><p className="mt-1 text-xs text-muted-foreground">Add each piece. Dimensions are optional and use centimetres.</p>{weightTooHigh && <p className="mt-1 text-xs font-medium text-destructive">Box weight cannot exceed 30,000 kg per box.</p>}</div>
+                <div className="shrink-0 text-right"><p className="text-sm font-semibold">{boxes.length} {boxes.length === 1 ? "box" : "boxes"}</p><p className="text-xs text-muted-foreground">{weightTooHigh ? "Over the 30,000 kg limit" : boxesValid ? `${formatNumber(totalWeight)} kg total` : "Add weights"}</p></div>
               </div>
               <div className="space-y-2.5">
                 {boxes.map((box, index) => {
@@ -359,8 +364,8 @@ function CreateOrderDialog({ onSuccess, businessId }: { onSuccess: () => void; b
             {isPrepaid ? (
               <div className="space-y-3 rounded-2xl bg-muted/40 p-4">
                 <div className="flex items-center justify-between">
-                  <Label className="text-[13px] font-medium">Invoice amount (ZAR)</Label>
-                  <span className="text-lg font-semibold">ZAR {invoiceTotal.toFixed(2)}</span>
+                  <div><Label className="text-[13px] font-medium">Invoice amount (ZAR)</Label>{invoiceTotal > 10000000 && <p className="mt-1 text-xs font-medium text-destructive">Invoice total cannot exceed ZAR 10,000,000.</p>}</div>
+                  <span className="text-lg font-semibold">{invoiceTotal > 10000000 ? "Over the ZAR 10,000,000 limit" : `ZAR ${formatNumber(invoiceTotal)}`}</span>
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <Input type="number" min="0" step="0.01" value={form.invoiceSubtotal} onChange={e => setForm(f => ({ ...f, invoiceSubtotal: e.target.value }))} placeholder="Subtotal" className="h-11 rounded-xl bg-background" />

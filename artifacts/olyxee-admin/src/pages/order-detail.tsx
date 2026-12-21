@@ -312,7 +312,7 @@ export default function OrderDetailPage() {
     finally { setSavingSupplierTracking(false); }
   };
   const createInvoice = async (send = false) => {
-    if (!id || !invoiceSubtotal.trim()) return;
+    if (!id || !invoiceSubtotal.trim()) return; if ((Number(invoiceSubtotal) || 0) + (Number(invoiceCharges) || 0) <= 0) { toast.error("Invoice total must be greater than 0."); return; } if ((Number(invoiceSubtotal) || 0) + (Number(invoiceCharges) || 0) > 10000000) { toast.error("Invoice total cannot exceed ZAR 10,000,000."); return; }
     setCreatingInvoice(true);
     try {
       const invoice = await apiFetch<{id:string}>("/api/invoices", { method: "POST", body: { orderId: id, subtotal: invoiceSubtotal, additionalCharges: invoiceCharges, currency: "ZAR" } });
@@ -740,7 +740,7 @@ export default function OrderDetailPage() {
                       <div key={notif.id} className="flex items-start justify-between gap-3 p-3 border bg-muted/20">
                         <div className="min-w-0">
                           <p className="text-sm font-medium truncate">{notif.subject}</p>
-                          <p className="text-xs text-muted-foreground mt-0.5">To: {notif.recipient_email}</p>
+                          <p className="text-xs text-muted-foreground mt-0.5">To: {notif.recipient}</p>
                           <p className="text-xs text-muted-foreground">
                             {displayDate(notif.created_at, "MMM d, yyyy · HH:mm")}
                           </p>

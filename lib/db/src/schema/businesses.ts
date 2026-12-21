@@ -60,6 +60,10 @@ export const businessesTable = pgTable("businesses", {
   billingEmailToken: text("billing_email_token"),
   currentPeriodStart: timestamp("current_period_start"),
   currentPeriodEnd: timestamp("current_period_end"),
+  // Set by Paystack subscription.not_renew / subscription.disable: the paid
+  // plan is kept until current_period_end, then the business drops to Starter.
+  cancelAtPeriodEnd: boolean("cancel_at_period_end").notNull().default(false),
+  subscriptionCancelledAt: timestamp("subscription_cancelled_at"),
 
   // ─── Monthly usage counters (enforcement disabled during BETA) ────────────
   emailNotificationsUsed: integer("email_notifications_used").notNull().default(0),

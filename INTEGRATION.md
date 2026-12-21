@@ -258,7 +258,7 @@ email. Suggested messages are pre-filled per status but you can rewrite them.
 Olyxee uses Resend. The sender is configured via the `RESEND_API_KEY` and
 `EMAIL_FROM_ADDRESS` environment variables on the API server. Use an address
 on the Resend-verified `olyxee.com` domain, such as
-`notifications@olyxee.com`. The `logistics.olyxee.com` hostname is for the app
+`notifications@olyxee.com`. The `freightics.olyxee.com` hostname is for the app
 deployment, not email sending. Each business supplies the sender display name
 and Reply-To address; the platform sender address stays the same.
 

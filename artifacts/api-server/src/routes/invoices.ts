@@ -3,6 +3,7 @@ import { z } from "zod";
 import { and, desc, eq } from "drizzle-orm";
 import { db, invoicesTable, ordersTable, customersTable, businessesTable, trackingEventsTable, auditLogsTable, jobCostsTable, emailNotificationsTable } from "@workspace/db";
 import { requireAuth } from "../lib/auth";
+import { getPublicTrackingBase } from "../lib/public-urls";
 import { generateId } from "../lib/id";
 import { canConfirmInvoicePaid } from "../lib/invoice-workflow";
 import { sendInvoiceEmail } from "../lib/email";
@@ -53,6 +54,7 @@ router.post("/invoices", requireAuth, async (req,res) => {
     if(existing){res.status(409).json({error:"This order already has an invoice",invoiceId:existing.id});return;}
     const subtotal=Number(parsed.data.subtotal),additional=Number(parsed.data.additionalCharges);
     if(!Number.isFinite(subtotal)||!Number.isFinite(additional)||subtotal<0||additional<0){res.status(400).json({error:"Amounts must be non-negative numbers"});return;}
+    if(subtotal+additional<=0){res.status(400).json({error:"Invoice total must be greater than 0."});return;} if(subtotal+additional>MAX_INVOICE_AMOUNT){res.status(400).json({error:"Invoice total cannot exceed ZAR 10,000,000."});return;}
     // Parse the optional internal cost. Blank/0 means "not recorded now" — the
     // business can still add costs later in the Finance tab.
     const rawCost=parsed.data.cost?.trim();
@@ -88,6 +90,7 @@ router.get("/invoices/:invoiceId",requireAuth,async(req,res)=>{
   ]);
   res.json({...serialize(invoice),order:order?serialize(order):null,customer:customer?serialize(customer):null,business:business?serialize(business):null});
 });
+const MAX_INVOICE_AMOUNT = 10000000;
 const UpdateInvoiceBody = z.object({ subtotal:z.coerce.number().nonnegative().optional(), additionalCharges:z.coerce.number().nonnegative().optional(), dueDate:z.coerce.date().nullable().optional(), notes:z.string().max(5000).nullable().optional() });
 router.put("/invoices/:invoiceId",requireAuth,async(req,res)=>{
   const parsed=UpdateInvoiceBody.safeParse(req.body);if(!parsed.success){res.status(400).json({error:"Invalid input",details:parsed.error.issues});return;}
@@ -95,6 +98,7 @@ router.put("/invoices/:invoiceId",requireAuth,async(req,res)=>{
   const invoice=await db.query.invoicesTable.findFirst({where:and(eq(invoicesTable.id,id),eq(invoicesTable.businessId,businessId))});
   if(!invoice){res.status(404).json({error:"Invoice not found"});return;} if(invoice.status==="paid"){res.status(409).json({error:"Paid invoices cannot be edited"});return;}
   const subtotal=parsed.data.subtotal??Number(invoice.subtotal),additional=parsed.data.additionalCharges??Number(invoice.additionalCharges);
+  if(subtotal+additional<=0){res.status(400).json({error:"Invoice total must be greater than 0."});return;} if(subtotal+additional>MAX_INVOICE_AMOUNT){res.status(400).json({error:"Invoice total cannot exceed ZAR 10,000,000."});return;}
   const [updated]=await db.update(invoicesTable).set({...(parsed.data.subtotal!==undefined?{subtotal:String(subtotal)}:{}),...(parsed.data.additionalCharges!==undefined?{additionalCharges:String(additional)}:{}),...(parsed.data.dueDate!==undefined?{dueDate:parsed.data.dueDate}:{}),...(parsed.data.notes!==undefined?{notes:parsed.data.notes}:{}),total:String(subtotal+additional),updatedAt:new Date()}).where(and(eq(invoicesTable.id,id),eq(invoicesTable.businessId,businessId))).returning();
   await db.insert(auditLogsTable).values({id:generateId(),businessId,userId,action:"UPDATE_INVOICE",entityType:"invoice",entityId:id,metadata:{changes:parsed.data}});res.json(serialize(updated));
 });
@@ -224,7 +228,7 @@ async function updateStatus(req:any,res:any,status:"sent"|"paid"){
   });
   let smsStatus:"sent"|"failed"|"skipped"|"limit_reached"="skipped";
   if(status==="paid"&&order&&customer&&business){
-    const trackingBase=(process.env.PUBLIC_TRACKING_URL||"https://freightics.olyxee.com").replace(/\/$/,"");
+    const trackingBase=getPublicTrackingBase();
     try{
       const sms=await sendOrderSms({
         orderId:order.id,

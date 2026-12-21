@@ -79,8 +79,9 @@ export const ordersTable = pgTable(
     // from estimatedDeliveryDate (a free-text ETA). Nullable: only set once
     // delivered, and backfilled best-effort for existing terminal orders.
     deliveredAt: timestamp("delivered_at"),
-    createdAt: timestamp("created_at").notNull().defaultNow(),
-    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+
   },
   (t) => ({
     // Composite FK: an order's customer MUST belong to the same business as
