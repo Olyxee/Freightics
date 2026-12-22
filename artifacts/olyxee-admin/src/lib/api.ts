@@ -61,10 +61,23 @@ export async function apiFetch<T = unknown>(
   }
 
   if (!res.ok) {
-    const message =
+    const baseMessage =
       (json && typeof json === "object" && "error" in json
         ? String((json as { error: unknown }).error)
         : null) ?? res.statusText ?? "Request failed";
+    // Validation failures return { error: "Invalid input", details: [{ message }] }.
+    // Show the first specific reason instead of the generic text.
+    const details =
+      json && typeof json === "object" && "details" in json
+        ? (json as { details: unknown }).details
+        : null;
+    const firstIssue = Array.isArray(details)
+      ? (details[0] as { message?: unknown } | undefined)?.message
+      : undefined;
+    const message =
+      baseMessage === "Invalid input" && typeof firstIssue === "string" && firstIssue
+        ? firstIssue
+        : baseMessage;
     throw new ApiError(message, res.status);
   }
 
