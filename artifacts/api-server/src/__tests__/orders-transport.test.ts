@@ -194,6 +194,32 @@ describe("POST /orders — transport mode requirements", () => {
     expect(res.body.transportMode).toBe("SEA");
   });
 
+  it("rejects an origin longer than 100 characters", async () => {
+    mockDb.query.customersTable.findFirst.mockResolvedValue(CUSTOMER);
+    mockDb.query.businessesTable.findFirst.mockResolvedValue(LOGISTICS_BIZ);
+    const app = await buildApp();
+    const res = await request(app)
+      .post("/orders")
+      .send({ customerId: "cust_1", jobNumber: "JOB-1", billingType: "PREPAID", transportMode: "SEA", cargoType: "Handbags", serviceRequired: "Customs", weight: "1.5 kg", invoiceSubtotal: "600", origin: "A".repeat(101) });
+    expect(res.status).toBe(400);
+    expect(res.body.details).toEqual(
+      expect.arrayContaining([expect.objectContaining({ path: ["origin"] })]),
+    );
+  });
+
+  it("rejects a destination longer than 100 characters", async () => {
+    mockDb.query.customersTable.findFirst.mockResolvedValue(CUSTOMER);
+    mockDb.query.businessesTable.findFirst.mockResolvedValue(LOGISTICS_BIZ);
+    const app = await buildApp();
+    const res = await request(app)
+      .post("/orders")
+      .send({ customerId: "cust_1", jobNumber: "JOB-1", billingType: "PREPAID", transportMode: "SEA", cargoType: "Handbags", serviceRequired: "Customs", weight: "1.5 kg", invoiceSubtotal: "600", destination: "B".repeat(101) });
+    expect(res.status).toBe(400);
+    expect(res.body.details).toEqual(
+      expect.arrayContaining([expect.objectContaining({ path: ["destination"] })]),
+    );
+  });
+
   it("rejects a prepaid job whose invoice total is 0", async () => {
     mockDb.query.customersTable.findFirst.mockResolvedValue(CUSTOMER);
     mockDb.query.businessesTable.findFirst.mockResolvedValue(LOGISTICS_BIZ);
@@ -204,6 +230,7 @@ describe("POST /orders — transport mode requirements", () => {
     expect(res.status).toBe(400);
     expect(res.body.error).toBe("Invoice total must be greater than 0.");
   });
+
   it("does not suggest a Job Number that belongs to a deleted Job", async () => {
     mockDb.query.businessesTable.findFirst.mockResolvedValue({
       ...LOGISTICS_BIZ,
@@ -235,6 +262,7 @@ describe("POST /orders — transport mode requirements", () => {
     expect(res.status).toBe(409);
     expect(res.body.error).toContain("already in use");
   });
+
   it("rejects a prepaid invoice total above ZAR 10,000,000", async () => {
     mockDb.query.customersTable.findFirst.mockResolvedValue(CUSTOMER);
     mockDb.query.businessesTable.findFirst.mockResolvedValue(LOGISTICS_BIZ);

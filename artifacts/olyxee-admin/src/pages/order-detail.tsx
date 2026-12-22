@@ -463,7 +463,7 @@ export default function OrderDetailPage() {
                 {([['orderReference','Reference'],['cargoType','Cargo / invoice item'],['serviceRequired','Service required'],['origin','Origin'],['destination','Destination'],['weight','Weight'],['dimensions','Dimensions'],['estimatedDeliveryDate','Estimated delivery date']] as const).map(([key,label])=>(
                   <div className="space-y-1.5" key={key}>
                     <Label>{label}</Label>
-                    <Input className="h-11 rounded-xl" type={key==='estimatedDeliveryDate'?'date':'text'} value={editForm[key]} onChange={e=>setEditForm(f=>({...f,[key]:e.target.value}))}/>
+                    <Input className="h-11 rounded-xl" type={key==='estimatedDeliveryDate'?'date':'text'} maxLength={key==='origin'||key==='destination'?100:undefined} value={editForm[key]} onChange={e=>setEditForm(f=>({...f,[key]:e.target.value}))}/>
                   </div>
                 ))}
               </div>
