@@ -16,6 +16,7 @@ import {
 } from "@workspace/db";
 import { eq, and, ilike, or, desc, inArray, sql } from "drizzle-orm";
 import { requireAuth } from "../lib/auth";
+import { getPublicTrackingBase } from "../lib/public-urls";
 import { companyAcronym, generateId, generateTrackingId, resolveTrackingPrefix } from "../lib/id";
 import { sendStatusEmail, buildEmailBody, sendInvoiceEmail } from "../lib/email";
 import { getMonthlyEmailUsage } from "../lib/email-usage";
@@ -52,9 +53,11 @@ export function isLogisticsBusiness(industry: string | null | undefined): boolea
 }
 
 const router = Router();
+const MAX_BOX_WEIGHT_KG = 30000;
+const MAX_INVOICE_AMOUNT = 10000000;
 const SupplierTrackingBody = z.object({ supplierTrackingNumber: z.string().trim().min(2).max(200) });
 const ShipmentBoxBody = z.object({
-  weightKg: z.number().positive().max(100000),
+  weightKg: z.number().positive().max(MAX_BOX_WEIGHT_KG, "Box weight cannot exceed 30,000 kg."),
   lengthCm: z.number().positive().max(100000).optional(),
   widthCm: z.number().positive().max(100000).optional(),
   heightCm: z.number().positive().max(100000).optional(),
@@ -62,7 +65,7 @@ const ShipmentBoxBody = z.object({
   const count = [box.lengthCm, box.widthCm, box.heightCm].filter(value => value !== undefined).length;
   return count === 0 || count === 3;
 }, "Add all three dimensions, or leave all three blank.");
-const UpdateOrderBody = z.object({ orderReference:z.string().max(200).nullable().optional(), description:z.string().max(5000).nullable().optional(), cargoType:z.string().max(500).nullable().optional(), serviceRequired:z.string().max(500).nullable().optional(), origin:z.string().max(500).nullable().optional(), destination:z.string().max(500).nullable().optional(), weight:z.string().max(200).nullable().optional(), dimensions:z.string().max(200).nullable().optional(), shipmentBoxes:z.array(ShipmentBoxBody).min(1).max(200).nullable().optional(), estimatedDeliveryDate:z.string().max(100).nullable().optional() });
+const UpdateOrderBody = z.object({ orderReference:z.string().max(200).nullable().optional(), description:z.string().max(5000).nullable().optional(), cargoType:z.string().max(500).nullable().optional(), serviceRequired:z.string().max(500).nullable().optional(), origin:z.string().trim().max(100, "Origin must be 100 characters or fewer.").nullable().optional(), destination:z.string().trim().max(100, "Destination must be 100 characters or fewer.").nullable().optional(), weight:z.string().max(200).nullable().optional(), dimensions:z.string().max(200).nullable().optional(), shipmentBoxes:z.array(ShipmentBoxBody).min(1).max(200).nullable().optional(), estimatedDeliveryDate:z.string().max(100).nullable().optional() });
 
 // Create-Job body. Replaces the generated CreateOrderBody (which had drifted
 // from openapi.yaml) so we can add jobNumber + billingType and enforce the
@@ -92,8 +95,8 @@ const CreateJobBody = z
     orderReference: z.string().max(200).optional(),
     description: z.string().max(5000).optional(),
     estimatedDeliveryDate: z.string().max(100).optional(),
-    origin: z.string().max(500).optional(),
-    destination: z.string().max(500).optional(),
+    origin: z.string().trim().max(100, "Origin must be 100 characters or fewer.").optional(),
+    destination: z.string().trim().max(100, "Destination must be 100 characters or fewer.").optional(),
     dimensions: z.string().max(200).optional(),
     // Invoice pricing: required for PREPAID (enforced below), optional for
     // POSTPAID where the amount is set when invoicing after delivery.
@@ -176,9 +179,7 @@ function invoiceDueDate(paymentTerms: string | null | undefined, issueDate = new
 // website link to their own /track page; businesses without one fall back to
 // the Olyxee-hosted tracking page so the email link always works even when
 // the business has no site of its own.
-const HOSTED_TRACKING_BASE = (
-  process.env.PUBLIC_TRACKING_URL || "https://logistics.olyxee.com"
-).replace(/\/$/, "");
+const HOSTED_TRACKING_BASE = getPublicTrackingBase();
 
 function buildTrackingLink(_websiteUrl: string, trackingId: string): string {
   // Customer tracking always points at the platform's own public tracking page
@@ -270,9 +271,13 @@ router.get("/orders", requireAuth, async (req, res) => {
 
     const data = rows.map(({ orders: o, customers: c }) => ({
       id: o.id,
+      jobNumber: o.jobNumber,
       trackingId: o.trackingId,
       orderReference: o.orderReference,
+      supplierTrackingNumber: o.supplierTrackingNumber,
       currentStatus: o.currentStatus,
+      billingType: o.billingType,
+      billingStatus: o.billingStatus,
       transportMode: o.transportMode,
       estimatedDeliveryDate: o.estimatedDeliveryDate,
       createdAt: o.createdAt.toISOString(),
@@ -287,6 +292,18 @@ router.get("/orders", requireAuth, async (req, res) => {
   }
 });
 
+// Job Numbers of Jobs that were deleted. The delete handler records the number
+// in its DELETE_ORDER audit entry, so a deleted number stays "taken" and is
+// never suggested or accepted again.
+async function deletedJobNumbers(businessId: string): Promise<string[]> {
+  const rows = await db
+    .select({ metadata: auditLogsTable.metadata })
+    .from(auditLogsTable)
+    .where(and(eq(auditLogsTable.businessId, businessId), eq(auditLogsTable.action, "DELETE_ORDER")));
+  return rows
+    .map((row) => (row.metadata as { jobNumber?: unknown } | null)?.jobNumber)
+    .filter((value): value is string => typeof value === "string" && value.length > 0);
+}
 router.get("/orders/next-job-number", requireAuth, async (req, res) => {
   try {
     const businessId = (req as any).businessId;
@@ -296,7 +313,8 @@ router.get("/orders/next-job-number", requireAuth, async (req, res) => {
     ]);
     if (!business) { res.status(404).json({ error: "Business not found" }); return; }
 
-    const highestSequence = jobs.reduce((highest, job) => {
+    const deletedNumbers = await deletedJobNumbers(businessId);
+    const highestSequence = [...jobs, ...deletedNumbers.map((jobNumber) => ({ jobNumber }))].reduce((highest, job) => {
       const match = job.jobNumber?.match(/^[A-Z0-9]+-(\d+)-(\d{4})$/i);
       return match ? Math.max(highest, Number(match[1])) : highest;
     }, 0);
@@ -348,7 +366,8 @@ router.post("/orders", requireAuth, async (req, res) => {
         eq(ordersTable.jobNumber, jobNumber),
       ),
     });
-    if (jobNumberClash) {
+    const deletedClash = !jobNumberClash && (await deletedJobNumbers(businessId)).some((n) => n.toLowerCase() === jobNumber.toLowerCase());
+    if (jobNumberClash || deletedClash) {
       res.status(409).json({ error: `Job Number "${jobNumber}" is already in use. Enter a unique Job Number.` });
       return;
     }
@@ -386,6 +405,14 @@ router.post("/orders", requireAuth, async (req, res) => {
     const jobCost = rawJobCost ? Number(rawJobCost) : 0;
     if (isPrepaid && (!Number.isFinite(subtotal) || !Number.isFinite(additionalCharges) || subtotal < 0 || additionalCharges < 0)) {
       res.status(400).json({ error: "Invoice amounts must be non-negative numbers" });
+      return;
+    }
+    if (isPrepaid && subtotal + additionalCharges <= 0) {
+      res.status(400).json({ error: "Invoice total must be greater than 0." });
+      return;
+    }
+    if (isPrepaid && subtotal + additionalCharges > MAX_INVOICE_AMOUNT) {
+      res.status(400).json({ error: "Invoice total cannot exceed ZAR 10,000,000." });
       return;
     }
     if (rawJobCost && (!Number.isFinite(jobCost) || jobCost < 0)) {
@@ -751,7 +778,7 @@ router.delete("/orders/:orderId", requireAuth, async (req, res) => {
       await tx.update(ordersTable).set({invoiceId:null}).where(and(eq(ordersTable.id,orderId),eq(ordersTable.businessId,businessId)));
       await tx.delete(invoicesTable).where(and(eq(invoicesTable.orderId,orderId),eq(invoicesTable.businessId,businessId)));
       await tx.delete(ordersTable).where(and(eq(ordersTable.id,orderId),eq(ordersTable.businessId,businessId)));
-      await tx.insert(auditLogsTable).values({id:generateId(),businessId,userId,action:"DELETE_ORDER",entityType:"order",entityId:orderId,metadata:{trackingId:order.trackingId,orderReference:order.orderReference,invoiceId:order.invoiceId}});
+      await tx.insert(auditLogsTable).values({id:generateId(),businessId,userId,action:"DELETE_ORDER",entityType:"order",entityId:orderId,metadata:{trackingId:order.trackingId,jobNumber:order.jobNumber,orderReference:order.orderReference,invoiceId:order.invoiceId}});
     });
     res.status(204).send();
   } catch(err){req.log.error({err},"Failed to delete order");res.status(500).json({error:"Internal server error"});}

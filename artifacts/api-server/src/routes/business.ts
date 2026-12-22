@@ -25,6 +25,7 @@ import { generateId, isPrefixConflict } from "../lib/id";
 import { getMonthlyEmailUsage } from "../lib/email-usage";
 import { DEMO_BUSINESS_ID } from "./auth";
 import { SESSION_COOKIE, sessionCookieOptions } from "../lib/session";
+import { expireLapsedSubscription } from "../lib/subscription-lifecycle";
 
 const DEMO_BUSINESS = {
   id: DEMO_BUSINESS_ID,
@@ -120,9 +121,12 @@ router.get("/business", requireAuth, async (req, res) => {
   const businessId = (req as any).businessId;
 
   try {
-    const business = await db.query.businessesTable.findFirst({
+    const stored = await db.query.businessesTable.findFirst({
       where: eq(businessesTable.id, businessId),
     });
+    // A cancelled / non-renewing paid plan drops to Starter once its paid
+    // period has ended (no scheduler: applied on read; never throws).
+    const business = stored ? await expireLapsedSubscription(stored) : stored;
 
     if (!business) {
       // Demo session before the lazy seed has run - fall back to the

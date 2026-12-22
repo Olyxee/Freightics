@@ -39,6 +39,7 @@ import {
   plans,
   featureFlags,
   SCALE_BILLING_START_LABEL,
+  isScaleBillingLive,
   type PlanId,
 } from "@/lib/launch";
 
@@ -222,6 +223,14 @@ export default function UpgradePage() {
   const devTestBilling = (import.meta.env.DEV || envTestBilling) && !billingLive;
   // Whether checkout is possible at all in this environment (auth-independent).
   const checkoutEnabled = billingLive || devTestBilling;
+  // Scale stays behind its billing start date. The server enforces the same
+  // gate on initialize/verify/webhook; this only keeps the button honest.
+  const scaleBillingLive = isScaleBillingLive();
+  // A plan counts as already purchased only when it is the stored plan AND the
+  // subscription is active. Beta businesses display Starter as "current" but
+  // have not paid for it, so they must still be able to check out.
+  const hasActiveSubscription = (id: PlanId) =>
+    currentPlan === id && business?.subscription_status === "active";
 
   const [pendingPlan, setPendingPlan] = useState<PlanId | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -349,7 +358,31 @@ export default function UpgradePage() {
               {id === "free" ? <div className="mt-5 rounded-xl bg-muted/50 px-3 py-2.5 text-sm font-medium">Up to 100 status updates per month</div> : <p className="mt-5 text-xs leading-relaxed text-muted-foreground">Scale automation features are being released progressively and are not yet available.</p>}
 
               <div className="mt-7 flex-1" />
-              {id === "free" ? (
+              {checkoutEnabled && (id === "free" || scaleBillingLive) ? (
+                // Paystack checkout. handleChoose redirects to Paystack; the
+                // server re-validates plan, billing date and amount.
+                hasActiveSubscription(id) ? (
+                  <Button className="w-full" variant="outline" disabled data-testid={`button-choose-${id}`}>
+                    Current plan
+                  </Button>
+                ) : (
+                  <Button
+                    className={id === "business" ? "w-full bg-neutral-950 text-white hover:bg-neutral-800" : "w-full"}
+                    variant={id === "business" ? "default" : "outline"}
+                    disabled={pendingPlan !== null}
+                    onClick={() => handleChoose(id)}
+                    data-testid={`button-choose-${id}`}
+                  >
+                    {pendingPlan === id ? (
+                      "Redirecting to checkout…"
+                    ) : (
+                      <>
+                        {id === "business" ? "Upgrade" : "Subscribe"} <ArrowRight className="ml-2 h-4 w-4" />
+                      </>
+                    )}
+                  </Button>
+                )
+              ) : id === "free" ? (
                 <Button className="w-full" variant="outline" disabled data-testid={`button-choose-${id}`}>
                   {isCurrent ? "Current plan" : "Included for every business"}
                 </Button>
