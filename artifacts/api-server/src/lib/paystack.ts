@@ -138,7 +138,7 @@ export async function verifyTransaction(
 
 // Verifies the x-paystack-signature header (HMAC-SHA512 of the raw body with
 // the secret key). Requires the raw request body, not the parsed object.
-export function verifyWebhookSignature(rawBody: Buffer | string, signature: string | undefined): boolean {
+function verifyLegacySignature(rawBody: Buffer | string, signature: string | undefined): boolean {
   if (!signature) return false;
   const key = process.env.PAYSTACK_SECRET_KEY ?? "";
   if (!key) return false;
@@ -148,4 +148,61 @@ export function verifyWebhookSignature(rawBody: Buffer | string, signature: stri
   } catch {
     return false;
   }
+}
+
+// --- Dual-header webhook verification -------------------------------------
+// Legacy:  x-paystack-signature = hex HMAC-SHA512(rawBody, secret key)
+// Current: Paystack-Signature   = t=<unix>,v1=<keyId>:<hex>, where hex is
+//          HMAC-SHA512(`${t}.${rawBody}`, whole whsec_ signing secret).
+const SIGNATURE_TOLERANCE_SECONDS = 300;
+
+function safeEqual(a: string, b: string): boolean {
+  const x = Buffer.from(a, "utf8");
+  const y = Buffer.from(b, "utf8");
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+
+function verifyTimestampedSignature(
+  rawBody: Buffer | string,
+  header: string | undefined,
+  nowMs: number,
+): boolean {
+  const secret = process.env.PAYSTACK_WEBHOOK_SIGNING_SECRET ?? "";
+  if (!header || !secret) return false;
+  let t: string | undefined;
+  const sigs: string[] = [];
+  for (const part of header.split(",")) {
+    const i = part.indexOf("=");
+    if (i < 0) continue;
+    const k = part.slice(0, i).trim();
+    const v = part.slice(i + 1).trim();
+    if (k === "t") t = v;
+    else if (k === "v1") {
+      const j = v.indexOf(":");
+      sigs.push(j >= 0 ? v.slice(j + 1) : v);
+    }
+  }
+  if (!t || !/^\d+$/.test(t) || sigs.length === 0) return false;
+  if (Math.abs(nowMs / 1000 - Number(t)) > SIGNATURE_TOLERANCE_SECONDS) return false;
+  const body = typeof rawBody === "string" ? Buffer.from(rawBody, "utf8") : rawBody;
+  const expected = crypto
+    .createHmac("sha512", secret)
+    .update(`${t}.`)
+    .update(body)
+    .digest("hex");
+  return sigs.some((s) => safeEqual(expected, s));
+}
+
+// Accepts either header. Each path needs its own secret, so accepting
+// whichever one verifies does not weaken either check.
+export function verifyWebhookSignature(
+  rawBody: Buffer | string,
+  legacySignature: string | undefined,
+  timestampedSignature?: string,
+  nowMs: number = Date.now(),
+): boolean {
+  if (timestampedSignature && verifyTimestampedSignature(rawBody, timestampedSignature, nowMs)) {
+    return true;
+  }
+  return verifyLegacySignature(rawBody, legacySignature);
 }

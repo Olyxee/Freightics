@@ -250,9 +250,10 @@ router.get("/billing/verify/:reference", requireAuth, async (req: Request, res: 
 // if the database update or another transient operation fails.
 router.post("/billing/webhook", async (req: Request, res: Response) => {
   const signature = req.header("x-paystack-signature");
+  const timestampedSignature = req.header("paystack-signature");
   const raw = (req as any).rawBody as Buffer | undefined;
 
-  if (!raw || !verifyWebhookSignature(raw, signature)) {
+  if (!raw || !verifyWebhookSignature(raw, signature, timestampedSignature)) {
     res.status(401).json({ error: "Invalid signature" });
     return;
   }
