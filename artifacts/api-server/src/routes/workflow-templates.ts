@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { db, workflowTemplatesTable, workflowStepsTable, businessWorkflowsTable } from "@workspace/db";
 import { eq, and } from "drizzle-orm";
-import { requireAuth } from "../lib/auth";
+import { requireAuth, requireMinimumRole } from "../lib/auth";
 import { generateId } from "../lib/id";
 import { z } from "zod";
 
@@ -104,7 +104,7 @@ router.get("/workflow-templates", requireAuth, async (req, res) => {
 
 // ─── POST /workflow-templates ─────────────────────────────────────────────────
 
-router.post("/workflow-templates", requireAuth, async (req, res) => {
+router.post("/workflow-templates", requireAuth, requireMinimumRole("admin"), async (req, res) => {
   try {
     const businessId = (req as any).businessId;
     const parsed = CreateTemplateBody.safeParse(req.body);
@@ -162,7 +162,7 @@ router.get("/workflow-templates/:id", requireAuth, async (req, res) => {
 
 // ─── PUT /workflow-templates/:id ─────────────────────────────────────────────
 
-router.put("/workflow-templates/:id", requireAuth, async (req, res) => {
+router.put("/workflow-templates/:id", requireAuth, requireMinimumRole("admin"), async (req, res) => {
   try {
     const businessId = (req as any).businessId;
     const id = String(req.params.id);
@@ -205,7 +205,7 @@ router.put("/workflow-templates/:id", requireAuth, async (req, res) => {
 
 // ─── DELETE /workflow-templates/:id ──────────────────────────────────────────
 
-router.delete("/workflow-templates/:id", requireAuth, async (req, res) => {
+router.delete("/workflow-templates/:id", requireAuth, requireMinimumRole("admin"), async (req, res) => {
   try {
     const businessId = (req as any).businessId;
     const id = String(req.params.id);
@@ -232,7 +232,7 @@ router.delete("/workflow-templates/:id", requireAuth, async (req, res) => {
 // Accepts the full step list from the caller (works for both preset and DB
 // source templates - the client resolves the steps before sending).
 
-router.post("/workflow-templates/clone", requireAuth, async (req, res) => {
+router.post("/workflow-templates/clone", requireAuth, requireMinimumRole("admin"), async (req, res) => {
   try {
     const businessId = (req as any).businessId;
     const parsed = CloneTemplateBody.safeParse(req.body);
@@ -273,7 +273,7 @@ router.post("/workflow-templates/clone", requireAuth, async (req, res) => {
 
 // ─── PUT /workflow-templates/:id/steps ───────────────────────────────────────
 
-router.put("/workflow-templates/:id/steps", requireAuth, async (req, res) => {
+router.put("/workflow-templates/:id/steps", requireAuth, requireMinimumRole("admin"), async (req, res) => {
   try {
     const businessId = (req as any).businessId;
     const id = String(req.params.id);
@@ -337,7 +337,7 @@ router.get("/business-workflows/active", requireAuth, async (req, res) => {
 
 // ─── POST /business-workflows/activate ───────────────────────────────────────
 
-router.post("/business-workflows/activate", requireAuth, async (req, res) => {
+router.post("/business-workflows/activate", requireAuth, requireMinimumRole("admin"), async (req, res) => {
   try {
     const businessId = (req as any).businessId;
     const parsed = ActivateWorkflowBody.safeParse(req.body);
@@ -346,6 +346,21 @@ router.post("/business-workflows/activate", requireAuth, async (req, res) => {
       return;
     }
     const { templateId, templateName } = parsed.data;
+
+    // Preset IDs are intentionally not stored in the tenant table. A database
+    // template must belong to this tenant before it can be activated.
+    if (!templateId.startsWith("preset-")) {
+      const owned = await db.query.workflowTemplatesTable.findFirst({
+        where: and(
+          eq(workflowTemplatesTable.id, templateId),
+          eq(workflowTemplatesTable.businessId, businessId),
+        ),
+      });
+      if (!owned) {
+        res.status(404).json({ error: "Template not found" });
+        return;
+      }
+    }
 
     // Upsert: remove existing assignment then insert new one
     await db.delete(businessWorkflowsTable).where(eq(businessWorkflowsTable.businessId, businessId));

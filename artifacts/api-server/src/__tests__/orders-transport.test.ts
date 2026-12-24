@@ -37,6 +37,7 @@ vi.mock("../lib/auth", () => ({
     (req as any).userId = "user_test";
     next();
   },
+  requireMinimumRole: () => (_req: express.Request, _res: express.Response, next: express.NextFunction) => next(),
 }));
 
 let idCounter = 0;

@@ -2,7 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { and, desc, eq } from "drizzle-orm";
 import { db, invoicesTable, ordersTable, customersTable, businessesTable, trackingEventsTable, auditLogsTable, jobCostsTable, emailNotificationsTable } from "@workspace/db";
-import { requireAuth } from "../lib/auth";
+import { requireAuth, requireMinimumRole } from "../lib/auth";
 import { getPublicTrackingBase } from "../lib/public-urls";
 import { generateId } from "../lib/id";
 import { canConfirmInvoicePaid } from "../lib/invoice-workflow";
@@ -44,7 +44,7 @@ router.get("/invoices", requireAuth, async (req,res) => {
   res.json({data:rows.map(({invoice,...related})=>({...serialize(invoice),...related})),total:rows.length});
 });
 
-router.post("/invoices", requireAuth, async (req,res) => {
+router.post("/invoices", requireAuth, requireMinimumRole("admin"), async (req,res) => {
   try {
     const parsed=InvoiceBody.safeParse(req.body); if(!parsed.success){res.status(400).json({error:"Invalid input",details:parsed.error.issues});return;}
     const businessId=(req as any).businessId,userId=(req as any).userId;
@@ -109,7 +109,7 @@ router.delete("/invoices/:invoiceId",requireAuth,async(req,res)=>{
   await db.transaction(async tx=>{await tx.update(ordersTable).set({invoiceId:null,updatedAt:new Date()}).where(and(eq(ordersTable.id,invoice.orderId),eq(ordersTable.businessId,businessId)));await tx.delete(invoicesTable).where(and(eq(invoicesTable.id,id),eq(invoicesTable.businessId,businessId)));await tx.insert(auditLogsTable).values({id:generateId(),businessId,userId,action:"DELETE_INVOICE",entityType:"invoice",entityId:id,metadata:{invoiceNumber:invoice.invoiceNumber,orderId:invoice.orderId}});});res.status(204).send();
 });
 
-router.post("/invoices/:invoiceId/send",requireAuth,async(req,res)=>{
+router.post("/invoices/:invoiceId/send",requireAuth,requireMinimumRole("admin"),async(req,res)=>{
   const businessId=(req as any).businessId,userId=(req as any).userId,id=String(req.params.invoiceId);
   const invoice=await db.query.invoicesTable.findFirst({where:and(eq(invoicesTable.id,id),eq(invoicesTable.businessId,businessId))});
   if(!invoice){res.status(404).json({error:"Invoice not found"});return;}
@@ -202,7 +202,7 @@ router.post("/invoices/:invoiceId/send",requireAuth,async(req,res)=>{
     ...(emailOk ? {} : { emailError: sent.error || "Invoice email failed" }),
   });
 });
-router.post("/invoices/:invoiceId/pay",requireAuth,async(req,res)=>updateStatus(req,res,"paid"));
+router.post("/invoices/:invoiceId/pay",requireAuth,requireMinimumRole("admin"),async(req,res)=>updateStatus(req,res,"paid"));
 async function updateStatus(req:any,res:any,status:"sent"|"paid"){
   const businessId=req.businessId,userId=req.userId,id=String(req.params.invoiceId);
   const invoice=await db.query.invoicesTable.findFirst({where:and(eq(invoicesTable.id,id),eq(invoicesTable.businessId,businessId))});

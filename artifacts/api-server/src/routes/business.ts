@@ -16,11 +16,12 @@ import {
   callRecordsTable,
   callUsageTable,
   invoicesTable,
+  jobCostsTable,
 } from "@workspace/db";
 import { eq, inArray } from "drizzle-orm";
 import { UpdateBusinessBody } from "@workspace/api-zod";
 import { getPlan, isScaleBillingLive, SCALE_BILLING_START_LABEL } from "@workspace/plans";
-import { requireAuth } from "../lib/auth";
+import { requireAuth, requireMinimumRole } from "../lib/auth";
 import { generateId, isPrefixConflict } from "../lib/id";
 import { getMonthlyEmailUsage } from "../lib/email-usage";
 import { DEMO_BUSINESS_ID } from "./auth";
@@ -167,7 +168,7 @@ router.get("/team/members", requireAuth, async (req, res) => {
   }
 });
 
-router.put("/business", requireAuth, async (req, res) => {
+router.put("/business", requireAuth, requireMinimumRole("admin"), async (req, res) => {
   try {
     const businessId = (req as any).businessId;
     const userId = (req as any).userId;
@@ -331,7 +332,7 @@ router.put("/business", requireAuth, async (req, res) => {
 // uniformly whether it's a business's first plan selection off "beta" or a
 // downgrade from an already-paid plan back to Starter. No money is ever
 // processed here.
-router.post("/business/select-plan", requireAuth, async (req, res) => {
+router.post("/business/select-plan", requireAuth, requireMinimumRole("owner"), async (req, res) => {
   try {
     const businessId = (req as any).businessId as string;
     if (businessId === DEMO_BUSINESS_ID) {
@@ -384,7 +385,7 @@ router.post("/business/select-plan", requireAuth, async (req, res) => {
   }
 });
 
-router.delete("/business", requireAuth, async (req, res) => {
+router.delete("/business", requireAuth, requireMinimumRole("owner"), async (req, res) => {
   const businessId = (req as any).businessId as string;
 
   if (businessId === DEMO_BUSINESS_ID) {
@@ -439,6 +440,9 @@ router.delete("/business", requireAuth, async (req, res) => {
       await tx
         .delete(callUsageTable)
         .where(eq(callUsageTable.businessId, businessId));
+      await tx
+        .delete(jobCostsTable)
+        .where(eq(jobCostsTable.businessId, businessId));
       await tx
         .delete(apiKeysTable)
         .where(eq(apiKeysTable.businessId, businessId));

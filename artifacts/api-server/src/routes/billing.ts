@@ -8,7 +8,7 @@ import {
   SCALE_BILLING_START_LABEL,
   getPlan,
 } from "@workspace/plans";
-import { requireAuth } from "../lib/auth";
+import { requireAuth, requireMinimumRole } from "../lib/auth";
 import { generateId } from "../lib/id";
 import { logger } from "../lib/logger";
 import { getAllowedOrigins } from "../lib/env";
@@ -125,7 +125,7 @@ function trustedCallbackBase(req: Request): string {
 
 // Start a checkout for the selected paid plan. Returns the Paystack
 // authorization URL the frontend redirects the user to.
-router.post("/billing/initialize", requireAuth, async (req: Request, res: Response) => {
+router.post("/billing/initialize", requireAuth, requireMinimumRole("owner"), async (req: Request, res: Response) => {
   try {
     const businessId = (req as any).businessId as string;
     const parse = InitBody.safeParse(req.body);
@@ -192,7 +192,7 @@ const init = await initializeTransaction({
 
 // Verify a completed transaction and activate the plan. Idempotent via the
 // billing_events dedupe ledger so a double-verify can't double-activate.
-router.get("/billing/verify/:reference", requireAuth, async (req: Request, res: Response) => {
+router.get("/billing/verify/:reference", requireAuth, requireMinimumRole("owner"), async (req: Request, res: Response) => {
   try {
     const businessId = (req as any).businessId as string;
     const reference = req.params.reference as string;

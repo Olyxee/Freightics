@@ -39,6 +39,7 @@ vi.mock("../lib/auth", () => ({
     (req as any).businessId = "biz_test";
     next();
   },
+  requireMinimumRole: () => (_req: express.Request, _res: express.Response, next: express.NextFunction) => next(),
 }));
 
 // ─── Mock ../lib/id ───────────────────────────────────────────────────────────

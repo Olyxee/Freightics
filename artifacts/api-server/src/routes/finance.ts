@@ -10,7 +10,7 @@ import {
   auditLogsTable,
   JOB_COST_CATEGORIES,
 } from "@workspace/db";
-import { requireAuth } from "../lib/auth";
+import { requireAuth, requireMinimumRole } from "../lib/auth";
 import { generateId } from "../lib/id";
 import { isLogisticsTerminal } from "@workspace/order-statuses";
 import { parseMoney, round2, marginPct, LOW_MARGIN_THRESHOLD_PCT } from "../lib/money";
@@ -378,7 +378,7 @@ const CostBody = z.object({
   note: z.string().trim().max(500).optional().nullable(),
 });
 
-router.post("/finance/jobs/:orderId/costs", requireAuth, async (req, res) => {
+router.post("/finance/jobs/:orderId/costs", requireAuth, requireMinimumRole("admin"), async (req, res) => {
   try {
     const businessId = (req as any).businessId;
     const userId = (req as any).userId;
@@ -424,7 +424,7 @@ const CostPatchBody = z.object({
   note: z.string().trim().max(500).optional().nullable(),
 });
 
-router.patch("/finance/costs/:costId", requireAuth, async (req, res) => {
+router.patch("/finance/costs/:costId", requireAuth, requireMinimumRole("admin"), async (req, res) => {
   try {
     const businessId = (req as any).businessId;
     const costId = String(req.params.costId);
@@ -458,7 +458,7 @@ router.patch("/finance/costs/:costId", requireAuth, async (req, res) => {
   }
 });
 
-router.delete("/finance/costs/:costId", requireAuth, async (req, res) => {
+router.delete("/finance/costs/:costId", requireAuth, requireMinimumRole("admin"), async (req, res) => {
   try {
     const businessId = (req as any).businessId;
     const costId = String(req.params.costId);

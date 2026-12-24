@@ -2,7 +2,7 @@ import { Router, type IRouter, type Request, type Response } from "express";
 import { z } from "zod";
 import { db, businessesTable, auditLogsTable, callRecordsTable } from "@workspace/db";
 import { and, eq, desc } from "drizzle-orm";
-import { requireAuth } from "../lib/auth";
+import { requireAuth, requireMinimumRole } from "../lib/auth";
 import { generateId } from "../lib/id";
 import { logger } from "../lib/logger";
 import {
@@ -104,7 +104,7 @@ const EnableBody = z.object({
   forwardingNumber: z.string().optional(),
 });
 
-router.post("/call-centre/enable", requireAuth, async (req: Request, res: Response) => {
+router.post("/call-centre/enable", requireAuth, requireMinimumRole("admin"), async (req: Request, res: Response) => {
   const businessId = (req as any).businessId;
   const userId = (req as any).userId;
   const parse = EnableBody.safeParse(req.body);
@@ -250,7 +250,7 @@ router.post("/call-centre/enable", requireAuth, async (req: Request, res: Respon
   }
 });
 
-router.post("/call-centre/disable", requireAuth, async (req: Request, res: Response) => {
+router.post("/call-centre/disable", requireAuth, requireMinimumRole("admin"), async (req: Request, res: Response) => {
   const businessId = (req as any).businessId;
   const userId = (req as any).userId;
 

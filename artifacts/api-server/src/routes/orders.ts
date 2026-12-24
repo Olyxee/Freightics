@@ -15,7 +15,7 @@ import {
   jobCostsTable,
 } from "@workspace/db";
 import { eq, and, ilike, or, desc, inArray, sql } from "drizzle-orm";
-import { requireAuth } from "../lib/auth";
+import { requireAuth, requireMinimumRole } from "../lib/auth";
 import { getPublicTrackingBase } from "../lib/public-urls";
 import { companyAcronym, generateId, generateTrackingId, resolveTrackingPrefix } from "../lib/id";
 import { sendStatusEmail, buildEmailBody, sendInvoiceEmail } from "../lib/email";
@@ -752,7 +752,7 @@ router.put("/orders/:orderId", requireAuth, async (req, res) => {
   } catch(err){req.log.error({err},"Failed to update order");res.status(500).json({error:"Internal server error"});}
 });
 
-router.delete("/orders/:orderId", requireAuth, async (req, res) => {
+router.delete("/orders/:orderId", requireAuth, requireMinimumRole("admin"), async (req, res) => {
   try {
     const businessId=(req as any).businessId,userId=(req as any).userId,orderId=String(req.params.orderId);
     const order=await db.query.ordersTable.findFirst({where:and(eq(ordersTable.id,orderId),eq(ordersTable.businessId,businessId))});
