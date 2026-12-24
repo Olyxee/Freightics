@@ -30,6 +30,7 @@ import BillingCallbackPage from "@/pages/billing-callback";
 import NotFound from "@/pages/not-found";
 import InvoiceDetailPage from "@/pages/invoice-detail";
 import FinancePage from "@/pages/finance";
+import QuotesPage from "@/pages/quotes";
 
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
 
@@ -175,6 +176,7 @@ function AppRoutes() {
       <Route path="/customers/:id" component={() => <Protected component={CustomerDetailPage} />} />
       <Route path="/orders" component={() => <Protected component={OrdersPage} />} />
       <Route path="/orders/:id" component={() => <Protected component={OrderDetailPage} />} />
+      <Route path="/quotes" component={() => <Protected component={QuotesPage} />} />
       {/* Finance workspace: Invoices | Jobs sub-tabs, a Gross-profit KPI and the
           "Needs attention" list. Older /finance/costs and /finance/profit URLs
           fold into the merged Jobs tab. */}

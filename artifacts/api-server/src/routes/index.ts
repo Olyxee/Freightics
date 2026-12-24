@@ -12,6 +12,7 @@ import v1Router from "./v1";
 import callCentreRouter from "./call-centre";
 import invoicesRouter from "./invoices";
 import financeRouter from "./finance";
+import quotesRouter from "./quotes";
 
 const router: IRouter = Router();
 
@@ -30,5 +31,6 @@ router.use(v1Router);
 router.use(callCentreRouter);
 router.use(invoicesRouter);
 router.use(financeRouter);
+router.use(quotesRouter);
 
 export default router;

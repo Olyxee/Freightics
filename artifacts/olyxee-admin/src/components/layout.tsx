@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Link, useLocation } from "wouter";
 import {
-  LayoutDashboard, Users, Package, Wallet,
+  LayoutDashboard, Users, Package, Wallet, FileText,
   Menu, Moon, Sun, Settings, LogOut, User, ChevronDown,
   Sparkles,
 } from "lucide-react";
@@ -90,6 +90,7 @@ const NAV_ITEMS = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/customers", label: "Customers", icon: Users },
   { href: "/orders", label: "Jobs", icon: Package },
+  { href: "/quotes", label: "Quotations", icon: FileText },
   { href: "/finance", label: "Finance", icon: Wallet },
 ];
 
