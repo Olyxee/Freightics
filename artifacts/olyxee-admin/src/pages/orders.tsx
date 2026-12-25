@@ -457,61 +457,21 @@ export default function OrdersPage() {
 
   return (
     <div className="space-y-6 pb-8">
-      <section
-        className="relative overflow-hidden rounded-3xl border border-black/10 bg-cover bg-center p-5 shadow-sm sm:p-6"
-        style={{ backgroundImage: "url('/jobs-directory-background.jpg')", backgroundPosition: "center 46%" }}
-      >
-        <div className="absolute inset-0 bg-gradient-to-r from-slate-950/80 via-slate-950/50 to-slate-950/20" />
-        <div className="relative z-10 flex min-h-[220px] flex-col justify-between gap-8">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-            <div>
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em] text-white/70">
-                <ClipboardCheck className="h-4 w-4 text-white" /> Job workspace
-              </div>
-              <h1 className="mt-2 text-3xl font-bold tracking-tight text-white">Jobs</h1>
-              <p className="mt-1 max-w-lg text-sm leading-5 text-white/75">Create a job once a quote is accepted, then manage its billing and shipment journey here.</p>
-            </div>
-            <div className="shrink-0 rounded-xl shadow-lg [&_button]:bg-white [&_button]:text-slate-950 [&_button:hover]:bg-white/90">
-              <CreateOrderDialog onSuccess={() => refetch()} businessId={user?.businessId ?? ""} />
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-3 rounded-2xl border border-white/15 bg-black/25 p-3 backdrop-blur-md sm:flex-row sm:items-end">
-            <form onSubmit={handleSearch} className="min-w-0 flex-1">
-              <label htmlFor="job-search" className="mb-2 block text-xs font-semibold text-white">Search jobs</label>
-              <div className="flex gap-2">
-              <div className="relative flex-1">
-                <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-                <Input id="job-search" className="h-11 rounded-xl border-white/30 bg-white/95 pl-9 text-slate-950 placeholder:text-slate-500" placeholder="Job number, tracking ID or customer" value={search} onChange={e => setSearch(e.target.value)} />
-              </div>
-                <Button type="submit" className="h-11 rounded-xl bg-white px-5 text-slate-950 hover:bg-white/90">Search</Button>
-              </div>
-            </form>
-            <div className="flex items-center justify-between border-t border-white/15 pt-3 sm:w-32 sm:block sm:border-l sm:border-t-0 sm:pb-1 sm:pl-4 sm:pt-0">
-              <p className="text-xs text-white/60">In workspace</p>
-              <p className="text-xl font-bold text-white">{data?.total ?? 0} <span className="text-xs font-medium text-white/60">jobs</span></p>
-            </div>
-          </div>
+      <div className="flex items-center gap-2 sm:gap-3">
+        <form role="search" onSubmit={handleSearch} className="relative min-w-0 max-w-xl flex-1">
+          <label htmlFor="job-search" className="sr-only">Search jobs</label>
+          <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input id="job-search" type="search" className="h-10 rounded-lg pl-9" placeholder="Search jobs" value={search} onChange={e => {
+            setSearch(e.target.value);
+            if (!e.target.value) clearFilters();
+          }} />
+        </form>
+        <div className="ml-auto shrink-0">
+          <CreateOrderDialog onSuccess={() => refetch()} businessId={user?.businessId ?? ""} />
         </div>
-      </section>
+      </div>
 
-      <Card className="overflow-hidden rounded-3xl border-border/70 shadow-sm">
-        <CardHeader className="border-b border-border/60 bg-muted/20 p-4 sm:p-5">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <div><h2 className="text-lg font-semibold">Your jobs</h2><p className="mt-0.5 text-sm text-muted-foreground">{hasActiveFilters ? `${data?.total ?? 0} matching ${data?.total === 1 ? "job" : "jobs"}` : `${data?.total ?? 0} ${data?.total === 1 ? "job" : "jobs"} · Open one to see its next action`}</p></div>
-            <div className="flex items-center gap-2">
-              {hasActiveFilters && <Button type="button" variant="ghost" size="sm" className="gap-2 text-muted-foreground" onClick={clearFilters}><RotateCcw className="h-3.5 w-3.5" /> Clear</Button>}
-              <span className="hidden text-xs font-medium text-muted-foreground sm:inline">Show</span>
-              <Select value={statusFilter} onValueChange={v => { setStatusFilter(v); setPage(1); }}>
-                <SelectTrigger className="h-10 w-full rounded-xl bg-background sm:w-[220px]"><Filter className="mr-2 h-4 w-4 text-muted-foreground" /><SelectValue placeholder="All statuses" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All statuses</SelectItem>
-                  {ORDER_STATUSES.map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-        </CardHeader>
+      <Card className="overflow-hidden rounded-3xl shadow-sm">
 
         <CardContent className="p-0">
           {isLoading ? (

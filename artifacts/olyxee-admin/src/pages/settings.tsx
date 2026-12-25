@@ -575,7 +575,7 @@ function ComingSoonBadge() {
   return <span className="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">Coming soon</span>;
 }
 function UpgradeButton() {
-  return <Link href="/upgrade"><Button size="sm" className="gap-1.5 bg-foreground text-background hover:bg-foreground/90"><Sparkles className="h-3.5 w-3.5" /> Upgrade to Scale</Button></Link>;
+  return <Link href="/upgrade"><Button size="sm" className="gap-1.5 bg-foreground text-background hover:bg-foreground/90">Upgrade to Business</Button></Link>;
 }
 
 // Small page header used by the form-based Settings pages (the reused section
@@ -618,7 +618,7 @@ function TeamManager({ businessId, currentUserId, businessName, isScale }: { bus
         <Button size="sm" variant="outline" className="gap-1.5" onClick={() => { if (!isScale) setShowUpgradePrompt(true); else toast.info("Team invitations are being prepared for your workspace."); }}><Users className="h-3.5 w-3.5" /> Invite member</Button>
         {!isScale && showUpgradePrompt ? (
           <div className="mt-3 flex flex-col gap-3 rounded-xl border border-border bg-muted/30 p-4 sm:flex-row sm:items-center sm:justify-between">
-            <div><p className="text-sm font-semibold">Upgrade to Scale to invite your team</p><p className="mt-0.5 text-xs text-muted-foreground">Scale unlocks additional team members and role-based workspace access.</p></div>
+            <div><p className="text-sm font-semibold">Business team access</p><p className="mt-0.5 text-xs text-muted-foreground">Team invitations with role-based access are coming soon.</p></div>
             <div className="shrink-0"><UpgradeButton /></div>
           </div>
         ) : null}

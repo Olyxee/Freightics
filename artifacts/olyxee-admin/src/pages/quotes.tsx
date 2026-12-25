@@ -134,25 +134,25 @@ export default function QuotesPage() {
   if(activeRfq && rfqCustomer)return <QuotationWorkspace key={activeRfq.id} startEditing initial={{...activeRfq.extractedData,requestId:activeRfq.id,customerId:rfqCustomer.id,companyName:rfqCustomer.companyName || rfqCustomer.fullName,email:rfqCustomer.email}} close={()=>{setActiveRfq(null);setRfqCustomer(null);quotes.refetch();requests.refetch()}}/>;
   if(activeRfq)return <div className="space-y-4"><Button variant="ghost" onClick={()=>setActiveRfq(null)}>Back to quotations</Button><h2 className="text-xl font-semibold">{activeRfq.subject || "Freight enquiry"}</h2><RfqCustomerReview id={activeRfq.id} onLinked={customer=>{setRfqCustomer(customer);requests.refetch()}}/></div>;
   return (
-    <div className="mx-auto max-w-6xl space-y-6 p-6">
-      <div className="relative flex items-start justify-between">
+    <div className="mx-auto max-w-6xl space-y-5 sm:p-4">
+      <div className="relative flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <h1 className="text-2xl font-semibold">Quotations</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Manage freight enquiries, quotations and customer responses.
-          </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             onClick={() => setOpen(!open)}
-            className="inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm"
+            variant="outline"
+            size="sm"
+            className="h-9 min-h-9 rounded-full px-3"
           >
             <Settings2 className="h-4 w-4" />
             Integrations
           </Button>
           <Button
             onClick={() => { setCustomerSearch(""); setCreating(true); }}
-            className="inline-flex items-center gap-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 px-3 py-2 text-sm text-zinc-800 dark:text-zinc-100"
+            size="sm"
+            className="h-9 min-h-9 rounded-full bg-zinc-100 px-3 shadow-none dark:bg-zinc-800"
           >
             <Plus className="h-4 w-4" />
             New quotation
@@ -196,7 +196,7 @@ export default function QuotesPage() {
           {notice}
         </Button>
       )}
-      <div className="overflow-visible rounded-xl bg-card">
+      <div className="min-w-0 overflow-x-auto rounded-xl bg-card">
         {requests.data?.data.filter(r=>!quotes.data?.data.some(q=>q.requestId===r.id)).map(r=><div key={r.id} className="flex items-center justify-between gap-3 p-4"><div><p className="font-medium">{r.subject || "Freight enquiry"}</p><p className="text-xs text-muted-foreground">Received RFQ · {r.source === "manual" ? "Entered by operator" : r.source}</p></div><Button onClick={()=>{setActiveRfq(r);setRfqCustomer(null)}}>Review RFQ</Button></div>)}
         <table className="w-full text-sm">
           <thead className="border-b bg-muted/30 text-left">
@@ -205,7 +205,7 @@ export default function QuotesPage() {
               <th className="p-3">Source</th>
               <th className="p-3">Status</th>
               <th className="p-3">Value</th>
-              <th className="p-3">Updated</th>
+              <th className="hidden p-3 md:table-cell">Updated</th>
               <th className="w-12 p-3" />
             </tr>
           </thead>
@@ -214,10 +214,15 @@ export default function QuotesPage() {
             {!customers.isLoading && quotes.data?.data.map((q) => (
               <tr
                 key={q.id}
-                className="border-b last:border-0 hover:bg-muted/20"
+                onClick={event => {
+                  if (!(event.target instanceof Element)) return;
+                  if (!event.currentTarget.contains(event.target) || event.target.closest("a, button, [role='menuitem']")) return;
+                  setSelected(q);
+                }}
+                className="cursor-pointer border-b last:border-0 hover:bg-muted/40 focus-within:bg-muted/30"
               >
                 <td className="p-3 font-medium"><button type="button" onClick={() => setSelected(q)} className="block rounded-sm bg-transparent py-2 text-left text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{name(q.customerId)}</button></td>
-                <td className="p-3 capitalize text-muted-foreground">
+                <td className="max-w-28 break-all p-2 text-muted-foreground sm:max-w-none sm:p-3">
                   {website ? <a href={website} target="_blank" rel="noopener noreferrer" className="normal-case text-foreground underline-offset-4 hover:underline">{website}</a> : <span className="normal-case">Website not configured</span>}
                 </td>
                 <td className="p-3">
@@ -228,7 +233,7 @@ export default function QuotesPage() {
                 <td className="p-3 font-medium">
                   {q.currency} {Number(q.total).toLocaleString()}
                 </td>
-                <td className="p-3 text-muted-foreground">
+                <td className="hidden p-3 text-muted-foreground md:table-cell">
                   {new Date(q.updatedAt).toLocaleString()}
                 </td>
                 <td className="p-3">

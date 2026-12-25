@@ -1,4 +1,6 @@
 import { Router } from "express";
+import { quoteRequestsTable } from "@workspace/db";
+import { inArray } from "drizzle-orm";
 import { db, ordersTable, emailNotificationsTable, customersTable, callRecordsTable, invoicesTable, jobCostsTable } from "@workspace/db";
 import { eq, and, gte, sql, desc } from "drizzle-orm";
 import { requireAuth } from "../lib/auth";
@@ -57,7 +59,7 @@ router.get("/dashboard/summary", requireAuth, async (req, res) => {
   try {
     const businessId = (req as any).businessId;
 
-    const [orders, emailsToday, escalatedToday, callsToday, invoices, customers, jobCosts] = await Promise.all([
+    const [orders, emailsToday, escalatedToday, callsToday, invoices, customers, jobCosts, rfqCounts] = await Promise.all([
       db.select().from(ordersTable).where(eq(ordersTable.businessId, businessId)),
       db
         .select()
@@ -95,6 +97,7 @@ router.get("/dashboard/summary", requireAuth, async (req, res) => {
       db.select().from(invoicesTable).where(eq(invoicesTable.businessId, businessId)),
       db.select().from(customersTable).where(eq(customersTable.businessId, businessId)),
       db.select().from(jobCostsTable).where(eq(jobCostsTable.businessId, businessId)),
+      db.select({ total: sql<number>`count(*)::int` }).from(quoteRequestsTable).where(and(eq(quoteRequestsTable.businessId, businessId), inArray(quoteRequestsTable.source, ["website", "email"]))),
     ]);
 
     const stageBuckets = orders.map((o) => stageBucketFor(o));
@@ -156,6 +159,7 @@ router.get("/dashboard/summary", requireAuth, async (req, res) => {
       totalOrders: orders.length,
       activeDeliveries: stageBuckets.filter((b) => b === "active").length,
       delayedOrders: stageBuckets.filter((b) => b === "delayed").length,
+      quotationsReceived: rfqCounts[0]?.total ?? 0,
       deliveredOrders: stageBuckets.filter((b) => b === "delivered").length,
       cancelledOrders: stageBuckets.filter((b) => b === "cancelled").length,
       emailsSentToday: emailsToday.length,

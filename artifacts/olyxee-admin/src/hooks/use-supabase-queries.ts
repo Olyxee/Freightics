@@ -716,6 +716,7 @@ export function useDashboardStats(businessId: string | null | undefined) {
           totalOrders: number;
           activeDeliveries: number;
           delayedOrders: number;
+          quotationsReceived: number;
           deliveredOrders: number;
           cancelledOrders: number;
           emailsSentToday: number;
@@ -750,6 +751,7 @@ export function useDashboardStats(businessId: string | null | undefined) {
         totalOrders: summary.totalOrders,
         activeDeliveries: summary.activeDeliveries,
         delayedOrders: summary.delayedOrders,
+        quotationsReceived: summary.quotationsReceived,
         deliveredOrders: summary.deliveredOrders,
         emailsSentToday: summary.emailsSentToday,
         escalatedCallsToday: summary.escalatedCallsToday,

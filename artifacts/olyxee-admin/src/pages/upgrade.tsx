@@ -28,6 +28,10 @@ import {
   Star,
   Truck,
   Users,
+  CreditCard,
+  ReceiptText,
+  Wallet,
+  ShieldCheck,
   type LucideIcon,
 } from "lucide-react";
 import { Card } from "@/components/ui/card";
@@ -49,31 +53,9 @@ function formatPrice(price: number): string {
 
 const TIERS: PlanId[] = ["free", "business"];
 
-const STARTER_CORE = [
-  "Customer management",
-  "RFQ and email ingestion",
-  "Intelligent customer matching",
-  "Interactive quotations",
-  "Automatic shipment creation",
-  "Automatic invoicing",
-  "Air and sea freight management",
-  "Public shipment tracking",
-  "Customer notifications",
-  "Job costing and profitability",
-  "Financial reporting",
-  "Manual payment confirmation",
-];
+const STARTER_CORE = ["Customers, RFQs and quotation drafts", "Air and sea shipments with public tracking", "Customer notifications", "Invoicing and manual payment confirmation", "Job profitability and reporting"];
 
-const SCALE_CORE = [
-  "Secure invoice payment links",
-  "Online card and EFT payments",
-  "Direct settlement to your business bank account",
-  "Automatic payment verification",
-  "Automatic invoice reconciliation",
-  "Automated payment confirmation notifications",
-  "Online deposit and balance collection",
-  "Online transaction history",
-];
+const SCALE_CORE = ["Card and EFT payment links with direct settlement", "Automatic reconciliation and payment alerts", "Deposits, balances and transaction history", "Team invitations with role-based access"];
 
 // Short, plain-language descriptions for this page (the catalog taglines are
 // longer marketing copy used elsewhere).
@@ -85,6 +67,10 @@ const PLAN_BLURB: Record<string, string> = {
 // One distinct icon per feature, matched by keyword so it keeps working if
 // catalog wording is tweaked.
 const ICON_RULES: [RegExp, LucideIcon][] = [
+  [/card and eft/i, CreditCard],
+  [/automatic reconciliation/i, ReceiptText],
+  [/deposits, balances/i, Wallet],
+  [/team invitations/i, ShieldCheck],
   [/customer management|customer and order/i, Users],
   [/quotes? and jobs|order management/i, Package],
   [/quot/i, FileText],
@@ -359,11 +345,11 @@ export default function UpgradePage() {
                   <li key={feature} className="flex items-center gap-3 text-sm">
                     <FeatureIcon label={feature} muted={id === "business"} />
                     <span>{feature}</span>
-                    {(id === "business" || ["RFQ and email ingestion", "Intelligent customer matching", "Interactive quotations", "Automatic shipment creation", "Automatic invoicing"].includes(feature)) && <ComingSoonBadge />}
+                    {(id === "business") && <ComingSoonBadge />}
                   </li>
                 ))}
               </ul>
-              <p className="mt-5 text-xs leading-relaxed text-muted-foreground">Features marked Coming Soon are not available yet. Payment processing fees are separate.</p>
+              <p className="mt-5 text-xs leading-relaxed text-muted-foreground">{id === "business" ? "Payment processing fees are separate." : null}</p>
 
               <div className="mt-7 flex-1" />
               {checkoutEnabled && (id === "free" || scaleBillingLive) ? (
@@ -408,45 +394,6 @@ export default function UpgradePage() {
           );
         })}
       </div>
-
-      <details open className="group overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm">
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-4 px-5 py-4 sm:px-6">
-          <div><h2 className="text-sm font-semibold">Full plan comparison</h2></div>
-          <ChevronDown className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-180" />
-        </summary>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[560px] text-left">
-            <thead>
-              <tr className="border-b border-border bg-muted/25">
-                <th className="w-[50%] px-6 py-4 text-xs font-semibold text-muted-foreground">Feature</th>
-                {TIERS.map(id => (
-                  <th key={id} className="px-4 py-4 text-center text-sm font-semibold">{plans[id].name}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {FEATURE_GROUPS.map(group => (
-                <Fragment key={group.title}>
-                  <tr className="border-b border-border bg-muted/15">
-                    <td colSpan={3} className="px-6 py-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                      {group.title}
-                    </td>
-                  </tr>
-                  {group.rows.map(row => (
-                    <tr key={row[0]} className="border-b border-border/60 last:border-0">
-                      <td className="px-6 py-3">
-                        <span className="flex items-center gap-3 text-sm"><FeatureIcon label={row[0]} /><span>{row[0]}</span></span>
-                      </td>
-                      <td className="px-4 py-3 text-center"><FeatureValue value={row[1]}/></td>
-                      <td className="px-4 py-3 text-center"><FeatureValue value={row[2]}/></td>
-                    </tr>
-                  ))}
-                </Fragment>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </details>
 
       <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 border-t border-border pt-5 text-xs text-muted-foreground">
         <span>Prices in Rand (ZAR)</span>

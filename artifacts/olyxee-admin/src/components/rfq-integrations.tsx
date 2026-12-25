@@ -1,19 +1,54 @@
 import { useState } from "react";
 import { useTheme } from "@/contexts/theme-context";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { Globe, ShoppingBag, MessageCircle, Mail, Copy, Check } from "lucide-react";
+import { Globe, Mail, Copy, Check } from "lucide-react";
 
 const example = JSON.stringify({ source: "website", subject: "Freight enquiry", extractedData: { companyName: "Example Trading", name: "Contact name", email: "contact@example.com", phone: "", origin: "Shanghai", destination: "Durban", transportMode: "SEA", cargoType: "General cargo", weight: "1200 kg", dimensions: "", cargoReadyDate: "", incoterm: "" }, missingInformation: ["dimensions", "cargoReadyDate", "incoterm"] }, null, 2);
-export function RfqIntegrations({open,onClose}:{open:boolean;onClose:()=>void}) {
- const { logoUrl, businessName } = useTheme();
- const [tab,setTab]=useState("overview"); const [copied,setCopied]=useState(false); const [error,setError]=useState("");
- const copy=async()=>{try{await navigator.clipboard.writeText(example);setCopied(true);setError("")}catch{setError("Copy unavailable. Select the example below and copy it manually.")}};
- return <Dialog open={open} onOpenChange={value=>{if(!value)onClose()}}><DialogContent className="max-h-[90vh] max-w-4xl overflow-y-auto"><DialogHeader><DialogTitle>RFQ integrations</DialogTitle><DialogDescription>Bring freight enquiries into your quotation inbox.</DialogDescription></DialogHeader>
- <div className="grid gap-6 md:grid-cols-[210px_1fr]"><aside className="space-y-2"><button onClick={()=>setTab("overview")} className="w-full rounded-lg border bg-muted/40 p-3 text-left">{logoUrl ? <img src={logoUrl} alt={`${businessName || "Company"} logo`} className="mb-2 h-9 max-w-32 object-contain" /> : <Globe className="mb-2 h-5 w-5"/>}<span className="block font-medium">Custom website</span><span className="text-xs text-muted-foreground">Setup guide available</span></button>{[{name:"Shopify",slug:"shopify"},{name:"WooCommerce",slug:"woocommerce"},{name:"WhatsApp",slug:"whatsapp"},{name:"Email",slug:""}].map(({name,slug})=><button key={name} disabled className="flex w-full cursor-not-allowed items-center gap-3 rounded-lg border p-3 text-left opacity-50">{slug ? <img src={`https://cdn.simpleicons.org/${slug}`} alt={`${name} logo`} className="h-6 w-6 object-contain grayscale" /> : <Mail aria-label="Email" className="h-6 w-6" />}<span className="text-sm">{name}<span className="block text-xs">Coming soon</span></span></button>)}</aside>
- <section className="min-w-0 space-y-4"><div><h3 className="text-lg font-semibold">Custom website</h3><p className="mt-1 text-sm text-muted-foreground">Capture customer and shipment details from your own enquiry form.</p><span className="mt-3 inline-block rounded-full bg-muted px-3 py-1 text-xs">Connection setup pending</span></div>
- <div className="flex gap-4 border-b" role="tablist" aria-label="Website integration guide">{["overview","payload"].map(value=><button key={value} role="tab" aria-selected={tab===value} onClick={()=>setTab(value)} className={`border-b-2 pb-2 text-sm ${tab===value?"border-primary font-medium":"border-transparent text-muted-foreground"}`}>{value==="overview"?"Setup guide":"Example payload"}</button>)}</div>
- {tab==="overview"?<div className="space-y-4 text-sm"><p>The current RFQ endpoint uses a signed-in Freightics session. A public website connector, workspace credentials and an embeddable form are not available yet.</p><ol className="list-decimal space-y-3 pl-5"><li>Collect contact information, routing, cargo and service requirements in your website form.</li><li>Map those fields to the RFQ payload shown in the next tab.</li><li>Connect through your website server once the public connector is available. Keep credentials out of browser code.</li></ol><div className="rounded-lg border p-3"><p className="font-medium">Existing internal endpoint</p><code className="mt-2 block break-all text-xs">POST /api/quotes/requests</code><p className="mt-2 text-xs text-muted-foreground">Requires a workspace session and staff permissions. This is not a public submission URL.</p></div><button onClick={()=>setTab("payload")} className="rounded-lg bg-zinc-100 dark:bg-zinc-800 px-4 py-2 text-zinc-800 dark:text-zinc-100">View example payload</button></div>:<div><div className="mb-2 flex items-center justify-between"><p className="text-sm font-medium">RFQ field mapping example</p><button onClick={copy} className="inline-flex items-center gap-2 rounded border px-3 py-2 text-xs">{copied?<Check className="h-4 w-4"/>:<Copy className="h-4 w-4"/>}{copied?"Copied":"Copy JSON"}</button></div><pre tabIndex={0} className="max-h-80 overflow-auto rounded-lg bg-muted p-4 text-xs"><code>{example}</code></pre><p className="mt-2 text-xs text-muted-foreground">Example data only; this does not establish a connection.</p>{error&&<p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}</div>}
- </section></div>
- <section className="mt-4 rounded-xl bg-muted/40 p-5" aria-labelledby="ses-heading"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs text-muted-foreground">Outbound quotation email</p><h3 id="ses-heading" className="mt-1 font-semibold">Amazon SES</h3><p className="mt-2 text-sm text-muted-foreground">Selected provider for sending quotations to customers.</p></div><span className="rounded-full bg-background px-3 py-1 text-xs">Setup pending</span></div><dl className="mt-4 grid gap-4 text-sm sm:grid-cols-3"><div><dt className="text-xs text-muted-foreground">AWS region</dt><dd className="mt-1">Not configured</dd></div><div><dt className="text-xs text-muted-foreground">Sender address / domain</dt><dd className="mt-1">Not configured</dd></div><div><dt className="text-xs text-muted-foreground">Delivery status</dt><dd className="mt-1">Not connected</dd></div></dl><p className="mt-4 text-xs text-muted-foreground">SES will power Send quotation once the backend is connected. AWS credentials are configured on the server, not in this form.</p></section>
- </DialogContent></Dialog>;
+export function RfqIntegrations({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { logoUrl } = useTheme();
+  const [copyStatus, setCopyStatus] = useState("");
+
+  async function copyExample() {
+    try {
+      await navigator.clipboard.writeText(example);
+      setCopyStatus("Copied");
+    } catch {
+      setCopyStatus("Select the example to copy it manually.");
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={value => { if (!value) { setCopyStatus(""); onClose(); } }}>
+      <DialogContent className="max-h-[85vh] max-w-lg overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>RFQ integrations</DialogTitle>
+          <DialogDescription>Website enquiries and quotation email delivery.</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4">
+          <section className="rounded-xl bg-muted/40 p-4">
+            <div className="flex items-center gap-3">
+              {logoUrl ? <img src={logoUrl} alt="" className="h-8 w-8 object-contain" /> : <Globe className="h-5 w-5" />}
+              <h3 className="flex-1 text-sm font-medium">Custom website</h3>
+              <span className="text-xs text-muted-foreground">Setup pending</span>
+            </div>
+            <details className="mt-3 text-sm">
+              <summary className="cursor-pointer text-muted-foreground">Website payload example</summary>
+              <p className="my-3 text-xs text-muted-foreground">For developer reference. Public website submissions are not available yet.</p>
+              <button type="button" onClick={copyExample} className="mb-2 inline-flex items-center gap-2 rounded-md bg-background px-3 py-2 text-xs">
+                {copyStatus === "Copied" ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />} Copy JSON
+              </button>
+              <span role="status" className="ml-2 text-xs">{copyStatus}</span>
+              <pre tabIndex={0} className="max-h-52 overflow-auto rounded-lg bg-background p-3 text-xs"><code>{example}</code></pre>
+            </details>
+          </section>
+          <div className="flex items-center gap-3 px-4 py-2 text-sm">
+            <Mail className="h-4 w-4" />
+            <span className="flex-1">Amazon SES email delivery</span>
+            <span className="text-xs text-muted-foreground">Setup pending</span>
+          </div>
+          <p className="px-4 text-xs text-muted-foreground">Coming soon · Shopify · WooCommerce · WhatsApp · Inbound email</p>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
 }

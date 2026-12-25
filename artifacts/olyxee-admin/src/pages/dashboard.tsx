@@ -1,13 +1,10 @@
 import { Link } from "wouter";
-import { useDashboardStats, useOrders } from "@/hooks/use-supabase-queries";
+import { useDashboardStats } from "@/hooks/use-supabase-queries";
 import { useAuth } from "@/contexts/auth-context";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
-import { ArrowRight, CircleDollarSign, Clock3, Crown, Package, Plus, Truck } from "lucide-react";
-import { format } from "date-fns";
-import { safeFormatDate } from "@/lib/date-utils";
+import { ArrowRight, CircleDollarSign, FileText, Crown, Package, Plus, Truck } from "lucide-react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 function StatCard({
@@ -45,9 +42,7 @@ function StatCard({
 export default function DashboardPage() {
   const { user } = useAuth();
   const { data: summary, isLoading: loadingSummary } = useDashboardStats(user?.businessId);
-  const { data: recentOrdersData, isLoading: loadingOrders } = useOrders(user?.businessId, { limit: 6 });
   const firstName = user?.name?.trim().split(/\s+/)[0] || "there";
-  const recentOrders = recentOrdersData?.orders ?? [];
   const cargoProfit = summary?.cargoProfitBreakdown ?? [];
   const money = (value: number) => new Intl.NumberFormat("en-ZA", { style: "currency", currency: "ZAR", maximumFractionDigits: 0 }).format(value);
 
@@ -56,9 +51,8 @@ export default function DashboardPage() {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Good day, {firstName}</h1>
-          <p className="mt-1 text-sm text-muted-foreground">{format(new Date(), "EEEE, d MMMM")} · Here’s your business at a glance.</p>
         </div>
-        <Button asChild className="h-11 gap-2 rounded-xl px-5"><Link href="/orders"><Plus className="h-4 w-4" /> New order</Link></Button>
+        <Button asChild size="icon" className="rounded-xl"><Link href="/orders" aria-label="New order" title="New order"><Plus className="h-4 w-4" aria-hidden="true" /></Link></Button>
       </div>
 
       {loadingSummary ? (
@@ -67,7 +61,7 @@ export default function DashboardPage() {
         <div className="grid gap-3 sm:grid-cols-3">
           <StatCard label="Unpaid invoices" value={summary.unpaidInvoices} helper="Waiting for manual payment confirmation" icon={CircleDollarSign} href="/invoices" urgent />
           <StatCard label="Active deliveries" value={summary.activeDeliveries} helper="Shipments currently moving" icon={Truck} href={`/orders?status=${encodeURIComponent("In transit")}`} />
-          <StatCard label="Delayed orders" value={summary.delayedOrders} helper="Shipments that may need follow-up" icon={Clock3} href="/orders?status=Delayed" urgent />
+          <StatCard label="Quotations received" value={summary.quotationsReceived} helper="Website and email requests" icon={FileText} href="/quotes" />
         </div>
       ) : null}
 
@@ -88,33 +82,6 @@ export default function DashboardPage() {
         </section>
       ) : null}
 
-      <div>
-        <Card className="overflow-hidden rounded-2xl border-border/60 bg-card shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 border-b border-border/60 p-5">
-            <div><CardTitle className="text-lg">Recent orders</CardTitle><p className="mt-1 text-xs text-muted-foreground">Your latest shipment activity</p></div>
-            <Button asChild variant="ghost" size="sm" className="gap-1.5 rounded-xl"><Link href="/orders">View all <ArrowRight className="h-3.5 w-3.5" /></Link></Button>
-          </CardHeader>
-          <CardContent className="p-0">
-            {loadingOrders ? (
-              <div className="space-y-3 p-5">{Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} className="h-14 w-full" />)}</div>
-            ) : recentOrders.length === 0 ? (
-              <div className="px-5 py-14 text-center"><div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 text-primary"><Package className="h-7 w-7" /></div><p className="mt-4 font-semibold">No orders yet</p><p className="mt-1 text-sm text-muted-foreground">Create your first order after a quote is accepted.</p></div>
-            ) : (
-              <div className="divide-y divide-border/60">
-                {recentOrders.map(order => (
-                  <Link key={order.id} href={`/orders/${order.id}`} className="group flex items-center gap-3 px-5 py-4 transition-colors hover:bg-muted/30">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground"><Package className="h-4 w-4" /></div>
-                    <div className="min-w-0 flex-1"><p className="truncate font-mono text-sm font-semibold">{order.order_reference ?? order.tracking_id}</p><p className="mt-1 truncate text-xs text-muted-foreground">{order.customers?.full_name ?? "Unknown customer"} · {safeFormatDate(order.created_at, "MMM d, h:mm a")}</p></div>
-                    <StatusBadge status={order.current_status} />
-                    <ArrowRight className="hidden h-4 w-4 text-muted-foreground/40 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground sm:block" />
-                  </Link>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-      </div>
     </div>
   );
 }

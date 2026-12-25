@@ -4,7 +4,6 @@ import { Link, useLocation } from "wouter";
 import {
   LayoutDashboard, Users, Package, Wallet, FileText,
   Menu, Moon, Sun, Settings, LogOut, User, ChevronDown,
-  Sparkles,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
@@ -34,7 +33,7 @@ function TopUser() {
   // Show the plan + an Upgrade entry for anyone not on Scale. Routes to the one
   // existing upgrade flow (no competing upgrade systems).
   const planId = business?.plan ?? "beta";
-  const planLabel = planId === "business" ? "Scale" : "Starter";
+  const planLabel = planId === "business" ? "Business" : "Starter";
   const showUpgrade = planId !== "business";
 
   return (
@@ -76,7 +75,7 @@ function TopUser() {
         {showUpgrade ? (
           <>
             <DropdownMenuSeparator className="my-2" />
-            <DropdownMenuItem onClick={() => setLocation("/upgrade")} className="cursor-pointer rounded-xl px-3 py-2.5 font-medium" data-testid="link-upgrade"><Sparkles className="mr-2 h-4 w-4" /> Upgrade to Scale</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => setLocation("/upgrade")} className="cursor-pointer rounded-xl px-3 py-2.5 font-medium" data-testid="link-upgrade">Upgrade to Business</DropdownMenuItem>
           </>
         ) : null}
         <DropdownMenuSeparator className="my-2" />
@@ -185,7 +184,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <SettingsModalContext.Provider value={{ open: () => setSettingsOpen(true) }}>
-    <div className="flex h-screen bg-background">
+    <div className="flex h-dvh bg-background">
       <InstallAppPrompt />
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
       {/* Desktop Sidebar */}
@@ -244,10 +243,10 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
           <TopUser />
         </div>
-        <div className="flex-1 overflow-auto">
+        <div className="min-w-0 flex-1 overflow-auto">
           {/* No per-navigation entrance animation - pages swap instantly instead
               of sliding/scaling the whole frame in on every route change. */}
-          <div className="mx-auto w-full max-w-screen-2xl px-4 py-4 sm:px-6 sm:py-6 lg:px-8 lg:py-8 xl:px-10">
+          <div className="mx-auto w-full max-w-screen-2xl px-3 py-4 sm:px-6 sm:py-6 lg:px-8 lg:py-8 xl:px-10">
             <PageTrail />
             <div className={location.split(/[?#]/)[0] === "/dashboard" ? undefined : "workspace-soft-cards"}>{children}</div>
           </div>

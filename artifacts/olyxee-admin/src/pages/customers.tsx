@@ -1,3 +1,4 @@
+import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
 import { useCustomers, useCreateCustomer } from "@/hooks/use-supabase-queries";
@@ -15,9 +16,9 @@ import { safeFormatDate } from "@/lib/date-utils";
 
 function CustomerAvatar({ name, size = "sm" }: { name: string; size?: "sm" | "lg" }) {
   const dim = size === "lg" ? "h-16 w-16" : "h-8 w-8";
-  const initials = name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase() || "C";
+
   return (
-    <div aria-label={name} className={`${dim} flex flex-shrink-0 items-center justify-center rounded-xl bg-primary/10 text-xs font-bold text-primary`}>{initials}</div>
+    <Avatar className={`${dim} shrink-0`} aria-label={name}><AvatarImage src="/avatar-placeholder.png" alt="" /><AvatarFallback><UserRound className="h-4 w-4" /></AvatarFallback></Avatar>
   );
 }
 
@@ -115,6 +116,8 @@ export default function CustomersPage() {
     setPage(1);
   };
 
+  const { data: workspaceCustomers } = useCustomers(user?.businessId, { limit: 1, page: 1 });
+
   return (
     <div className="space-y-6 pb-8">
       <div
@@ -123,9 +126,10 @@ export default function CustomersPage() {
       >
         <div className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/55 to-black/15" />
         <div className="relative z-10 max-w-xl">
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-white/75">Customer directory</p>
           <h1 className="mt-2 text-3xl font-bold tracking-tight text-white">Customers</h1>
-          <p className="mt-1 text-sm text-white/75">Keep billing and delivery contacts ready for every new order.</p>
+          <p className="mt-2 text-4xl font-bold tabular-nums text-white" aria-label={workspaceCustomers ? `${workspaceCustomers.total} total customers` : "Customer total unavailable"}>
+            {workspaceCustomers?.total.toLocaleString() ?? "—"}
+          </p>
         </div>
         <div className="relative z-10">
           <CreateCustomerDialog onSuccess={() => refetch()} businessId={user?.businessId ?? ""} />
@@ -134,7 +138,7 @@ export default function CustomersPage() {
 
       <Card className="overflow-hidden rounded-3xl border-border/70 shadow-sm">
         <CardHeader className="space-y-3 border-b border-border/60 bg-muted/20 p-4 sm:p-5">
-          <div><h2 className="text-lg font-semibold">All customers</h2><p className="mt-0.5 text-sm text-muted-foreground">{data?.total ?? 0} {data?.total === 1 ? "customer" : "customers"}</p></div>
+          {querySearch && data && <p className="text-sm text-muted-foreground">{data.total} {data.total === 1 ? "match" : "matches"}</p>}
           <form onSubmit={handleSearch} className="flex gap-2">
             <div className="relative flex-1">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />

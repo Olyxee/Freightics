@@ -100,7 +100,7 @@ export const plans: Record<PlanId, PlanConfig> = {
     availableFrom: "2026-09-30",
     tagline: "Freight operations with automated payment collection and reconciliation.",
     features: ["Everything in Starter", "Payment processing fees charged separately"],
-    comingSoon: ["Secure online invoice payment links", "Paystack Hosted Checkout", "Settlement to your verified business bank account", "Automatic payment verification and reconciliation", "Payment confirmation notifications", "Online transaction history", "Deposit and outstanding balance collection"],
+    comingSoon: ["Secure online invoice payment links", "Paystack Hosted Checkout", "Settlement to your verified business bank account", "Automatic payment verification and reconciliation", "Payment confirmation notifications", "Online transaction history", "Deposit and outstanding balance collection", "Team invitations with access limited by role"],
   },
 } satisfies Record<PlanId, PlanConfig>;
 

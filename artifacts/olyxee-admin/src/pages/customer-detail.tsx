@@ -1,3 +1,5 @@
+import { UserRound as CustomerPersonIcon } from "lucide-react";
+import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { useState } from "react";
 import { Link, useLocation, useParams } from "wouter";
 import { useCustomer, useCustomerOrders, useUpdateCustomer } from "@/hooks/use-supabase-queries";
@@ -85,7 +87,7 @@ export default function CustomerDetailPage() {
     );
   }
 
-  const initials = customer.full_name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase() || "C";
+
   const invoiceList = invoices.data?.data ?? [];
   const unpaidInvoices = invoiceList.filter(invoice => invoice.status !== "paid").length;
 
@@ -106,7 +108,7 @@ export default function CustomerDetailPage() {
         <div className="absolute inset-0 bg-gradient-to-r from-black/85 via-black/60 to-black/20" />
         <div className="relative z-10 flex items-center gap-4 sm:gap-5">
           {/* Avatar */}
-          <div className="flex h-16 w-16 flex-shrink-0 items-center justify-center rounded-2xl border border-white/20 bg-white/15 text-xl font-bold text-white shadow-sm backdrop-blur-sm sm:h-20 sm:w-20">{initials}</div>
+          <Avatar className="h-16 w-16 shrink-0 sm:h-20 sm:w-20"><AvatarImage src="/avatar-placeholder.png" alt="" /><AvatarFallback><CustomerPersonIcon className="h-7 w-7" /></AvatarFallback></Avatar>
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.15em] text-white/75">Customer profile</p>
             <h1 className="mt-1 text-2xl font-bold tracking-tight text-white sm:text-3xl">{customer.full_name}</h1>
@@ -125,7 +127,7 @@ export default function CustomerDetailPage() {
               <Edit className="h-4 w-4" /> Edit profile
             </Button>
           </SheetTrigger>
-          <SheetContent className="w-[400px]">
+          <SheetContent className="w-full sm:w-[400px] overflow-y-auto">
             <SheetHeader><SheetTitle>Edit Customer</SheetTitle></SheetHeader>
             <form onSubmit={handleUpdate} className="mt-6 space-y-4">
               <div className="space-y-2"><Label>Full Name *</Label><Input value={form.full_name} onChange={e => setForm(f => ({ ...f, full_name: e.target.value }))} required /></div>
