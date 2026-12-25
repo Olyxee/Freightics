@@ -16,10 +16,10 @@ export default function QuotationWorkspace({ initial, close, startEditing = fals
     ...Object.fromEntries(Object.entries(initial).map(([key, value]) => [key, String(value ?? "")])),
     destination: String(initial.destination ?? "").trim() || "South Africa",
   }));
-  const [preview, setPreview] = useState(false);
+  const [preview, setPreview] = useState(Boolean(initial.quoteId) && !startEditing);
   const [saved, setSaved] = useState(false);
   const [charges, setCharges] = useState([{description:"Freight",quantity:1,rate:0},{description:"Origin handling",quantity:1,rate:0},{description:"Destination handling",quantity:1,rate:0}]);
-  const [preparing, setPreparing] = useState(startEditing);
+  const [preparing, setPreparing] = useState(startEditing || Boolean(initial.quoteId));
   const [record, setRecord] = useState<{id:string;version:string;requestId:string;customerId:string}|null>(null);
   const [loading, setLoading] = useState(!!initial.quoteId);
   const [saving, setSaving] = useState(false);
@@ -33,7 +33,12 @@ export default function QuotationWorkspace({ initial, close, startEditing = fals
       let requestId=record?.requestId || (initial.requestId ? String(initial.requestId) : undefined);
       const customerId=record?.customerId || String(initial.customerId || "");
       if(!customerId)throw new Error("Select a customer before saving.");
-      const body={requestId,customerId,shipmentDetails:fields,currency:"ZAR",terms:fields.terms || "",validUntil:fields.validUntil || undefined,items:charges.map(line=>({description:line.description,quantity:line.quantity,unitPrice:line.rate,category:"freight"})),...(record?{version:record.version}:{})};
+      const shipmentDetails = Object.fromEntries(
+        ["companyName", "name", "email", "phone", "address", "origin", "destination", "transportMode", "cargoType", "weight", "dimensions", "cargoReadyDate", "incoterm", "serviceRequired", "loadType"].flatMap(key =>
+          fields[key]?.trim() ? [[key, fields[key].trim()]] : [],
+        ),
+      );
+      const body={requestId,customerId,shipmentDetails,currency:"ZAR",terms:fields.terms || "",validUntil:fields.validUntil || undefined,items:charges.map(line=>({description:line.description,quantity:line.quantity,unitPrice:line.rate,category:"freight"})),...(record?{version:record.version}:{})};
       const persisted = await apiFetch<{id:string;version:string;requestId:string;customerId:string;reference:string;status:string;total:string}>(
         record ? `/api/quotes/${record.id}` : "/api/quotes",
         { method: record ? "PUT" : "POST", body },
@@ -48,6 +53,12 @@ export default function QuotationWorkspace({ initial, close, startEditing = fals
     }catch(e){setError(e instanceof Error?e.message:"Could not save quotation")}finally{setSaving(false)}
   };
   if(loading)return <div role="status" className="p-6">Loading saved quotation…</div>;
+  if (initial.quoteId && !record) return (
+    <section className="space-y-3 p-6">
+      <p role="alert">{error || "The saved quotation could not be loaded."}</p>
+      <Button variant="outline" onClick={close}>Back to quotations</Button>
+    </section>
+  );
   const groups: Record<string, Record<string,string>> = {
     "Customer details": {companyName:"Company",name:"Contact person",email:"Email",phone:"Telephone"},
     "Routing & service": {origin:"Origin",destination:"Destination",transportMode:"Transport mode",serviceRequired:"Service required",cargoReadyDate:"Cargo ready date",incoterm:"Incoterm and named place"},
@@ -68,7 +79,7 @@ export default function QuotationWorkspace({ initial, close, startEditing = fals
   const money = (amount: number) => amount.toLocaleString("en-ZA", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const options: Record<string, string[]> = { transportMode: ["AIR", "SEA", "ROAD"], incoterm: ["EXW", "FCA", "CPT", "CIP", "DAP", "DPU", "DDP", "FAS", "FOB", "CFR", "CIF"] };
   return <section className="mx-auto max-w-4xl space-y-4">
-    <div className="flex items-center justify-between gap-3"><Button variant="ghost" onClick={()=>{setPreparing(false);setPreview(false)}} className="gap-1"><ChevronLeft className="h-4 w-4" />RFQ</Button><span className="rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">{preview ? "Preview" : "Draft"}</span></div>
+    <div className="flex items-center justify-between gap-3"><Button variant="ghost" onClick={() => { if (initial.quoteId || !initial.requestId || record) { close(); return; } setPreparing(false); setPreview(false); }} className="gap-1"><ChevronLeft className="h-4 w-4" />{initial.quoteId || !initial.requestId || record ? "Quotations" : "RFQ"}</Button><span className="rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">{preview ? "Preview" : "Draft"}</span></div>
     {missing.length > 0 && !preview && <details className="rounded-xl bg-muted/50 px-4 py-3 text-sm"><summary className="cursor-pointer text-muted-foreground">{missing.length} details to complete</summary><p className="pt-2 text-xs leading-relaxed text-muted-foreground">{missing.map(k=>labels[k]).join(", ")}</p></details>}
     <article className="mx-auto max-w-4xl rounded-sm border border-border/60 bg-card p-4 shadow-md sm:p-9">
       <header className="mb-8 flex flex-wrap items-start justify-between gap-5 pb-2"><address className="min-w-0 space-y-2 not-italic">

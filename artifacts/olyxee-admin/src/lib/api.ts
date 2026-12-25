@@ -71,12 +71,14 @@ export async function apiFetch<T = unknown>(
       json && typeof json === "object" && "details" in json
         ? (json as { details: unknown }).details
         : null;
-    const firstIssue = Array.isArray(details)
-      ? (details[0] as { message?: unknown } | undefined)?.message
+    const issue = Array.isArray(details)
+      ? (details[0] as { message?: unknown; path?: unknown[] } | undefined)
       : undefined;
+    const firstIssue = issue?.message;
+    const field = Array.isArray(issue?.path) ? issue.path.join(" › ") : "";
     const message =
-      baseMessage === "Invalid input" && typeof firstIssue === "string" && firstIssue
-        ? firstIssue
+      (baseMessage === "Invalid input" || baseMessage === "Invalid quotation") && typeof firstIssue === "string" && firstIssue
+        ? field ? `${field}: ${firstIssue}` : firstIssue
         : baseMessage;
     throw new ApiError(message, res.status);
   }
