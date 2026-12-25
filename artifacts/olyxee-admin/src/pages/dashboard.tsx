@@ -1,4 +1,6 @@
 import { Link } from "wouter";
+import { useQuery } from "@tanstack/react-query";
+import { apiFetch } from "@/lib/api";
 import { useDashboardStats } from "@/hooks/use-supabase-queries";
 import { useAuth } from "@/contexts/auth-context";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -39,6 +41,48 @@ function StatCard({
   );
 }
 
+function QuotationsChart({ businessId }: { businessId?: string | null }) {
+  const quotes = useQuery({
+    queryKey: ["quotes", "dashboard", businessId],
+    queryFn: () => apiFetch<{ data: { status: string }[] }>("/api/quotes"),
+    enabled: !!businessId,
+  });
+  const total = quotes.data?.data.length ?? 0;
+  const counts = new Map<string, number>();
+  for (const { status } of quotes.data?.data ?? []) {
+    const label = status.replace(/_/g, " ");
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  const largest = Math.max(1, ...counts.values());
+
+  return (
+    <Card className="h-full rounded-2xl">
+      <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
+        <CardTitle className="flex items-center gap-2 text-base"><FileText className="h-4 w-4 text-muted-foreground" aria-hidden="true" /> Quotations</CardTitle>
+        <Link href="/quotes" aria-label="View quotations" className="rounded p-2 text-muted-foreground hover:bg-muted"><ArrowRight className="h-4 w-4" /></Link>
+      </CardHeader>
+      <CardContent>
+        {quotes.isPending ? <Skeleton className="h-24 w-full" /> : quotes.isError ? (
+          <p role="alert" className="text-sm text-muted-foreground">Could not load quotations.</p>
+        ) : !total ? (
+          <p className="text-sm text-muted-foreground">No saved quotations yet.</p>
+        ) : (
+          <><p className="mb-3 text-sm text-muted-foreground">{total} total</p>
+            <ul aria-label="Quotations by status" className="space-y-2">
+              {[...counts].sort((a, b) => b[1] - a[1]).map(([status, count]) => (
+                <li key={status}>
+                  <div className="mb-1 flex justify-between gap-2 text-xs"><span className="capitalize">{status}</span><span className="tabular-nums">{count}</span></div>
+                  <div aria-hidden="true" className="h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary" style={{ width: `${(count / largest) * 100}%` }} /></div>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 export default function DashboardPage() {
   const { user } = useAuth();
   const { data: summary, isLoading: loadingSummary } = useDashboardStats(user?.businessId);
@@ -61,7 +105,7 @@ export default function DashboardPage() {
         <div className="grid gap-3 sm:grid-cols-3">
           <StatCard label="Unpaid invoices" value={summary.unpaidInvoices} helper="Waiting for manual payment confirmation" icon={CircleDollarSign} href="/invoices" urgent />
           <StatCard label="Active deliveries" value={summary.activeDeliveries} helper="Shipments currently moving" icon={Truck} href={`/orders?status=${encodeURIComponent("In transit")}`} />
-          <StatCard label="Quotations received" value={summary.quotationsReceived} helper="Website and email requests" icon={FileText} href="/quotes" />
+          <QuotationsChart businessId={user?.businessId} />
         </div>
       ) : null}
 
