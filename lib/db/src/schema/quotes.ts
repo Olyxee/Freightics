@@ -4,7 +4,7 @@ import { customersTable } from "./customers";
 import { ordersTable } from "./orders";
 import { invoicesTable } from "./invoices";
 
-export const QUOTE_STATUSES = ["request", "draft", "sent", "changes_requested", "accepted", "rejected", "expired", "converted"] as const;
+export const QUOTE_STATUSES = ["request", "draft", "sent", "changes_requested", "accepted", "rejected", "expired", "converted", "archived"] as const;
 export type QuoteStatus = (typeof QUOTE_STATUSES)[number];
 
 export const quoteRequestsTable = pgTable("quote_requests", {

@@ -57,30 +57,15 @@ export const plans: Record<PlanId, PlanConfig> = {
     // billing starts. Plan id stays "free" (DB enum + generated types); only
     // the label/price/copy change. The core system for running freight jobs.
     name: "Starter",
-    price: 89,
+    price: 99,
     orderLimit: null,
     emailLimit: 100,
     smsLimit: null,
     advancedCustomization: false,
     removeOlyxeeBranding: false,
-    tagline: "Run your freight jobs in one place.",
-    features: [
-      "Customer management",
-      "Jobs and shipments",
-      "Air and sea workflows",
-      "Customer tracking page",
-      "Invoices and billing status",
-      "Costs and expenses",
-      "Margin tracking",
-      "Profit per job",
-      "Landed-cost estimates",
-      "Freight-rate and quote support",
-      "Shipment status updates",
-      "Email shipment notifications",
-      "SMS lifecycle notifications",
-      "Basic reporting",
-      "Up to 100 status updates per month",
-    ],
+    tagline: "Freight operations with manual payment confirmation.",
+    features: ["Customer management", "RFQ and quotation preparation", "Manual payment confirmation", "Air and sea shipment management", "Public shipment tracking", "Customer notifications (provider setup required)", "Job costing and profitability", "Dashboard and financial reporting"],
+    comingSoon: ["Intelligent duplicate detection", "RFQ email ingestion", "Quotation delivery and interactive customer responses", "Automatic shipment creation on acceptance", "Automatic invoice generation and delivery"],
   },
 
   // Retired tier — kept only because the `pro` ID exists in the DB enum and
@@ -98,12 +83,12 @@ export const plans: Record<PlanId, PlanConfig> = {
   },
 
   business: {
-    name: "Scale",
+    name: "Business",
     // R999/month. Free for everyone during beta; this price only starts being
     // charged on SCALE_BILLING_START (30 September 2026). `price` is the single
     // source of truth for both the pricing UI and the Paystack charge amount
     // (planAmountMinor = price * 100).
-    price: 999,
+    price: 399,
     orderLimit: null,
     emailLimit: 500,
     smsLimit: null,
@@ -113,34 +98,22 @@ export const plans: Record<PlanId, PlanConfig> = {
     apiAccess: false,
     automatedCallCentre: true,
     availableFrom: "2026-09-30",
-    tagline:
-      "Handle more cross-border freight with less admin and better control over every job. Save controller time, reduce mistakes, and protect your margins.",
-    features: [
-      "Everything in Starter",
-      "Higher status-update and automation limits",
-    ],
-    // Scale is where the serious automation begins. None of these are released
-    // yet, so every item renders with a "Coming Soon" marker on the pricing
-    // surfaces (per the file rule: never advertise an unbuilt capability as
-    // available). Promote an item into `features` only once it ships.
-    comingSoon: [
-      "AI Assistant Agent",
-      "Email integration with actions",
-      "Automatic document handling",
-      "Missing-document detection and follow-ups",
-      "Customs and clearance workflow automation",
-      "Automatic customer, supplier and agent follow-ups",
-      "Customer self-service portal",
-      "AI call agent",
-      "Orgni Intelligence",
-      "Carrier integrations",
-      "Customs integrations",
-      "Freight-system integrations",
-    ],
+    tagline: "Freight operations with automated payment collection and reconciliation.",
+    features: ["Everything in Starter", "Payment processing fees charged separately"],
+    comingSoon: ["Secure online invoice payment links", "Paystack Hosted Checkout", "Settlement to your verified business bank account", "Automatic payment verification and reconciliation", "Payment confirmation notifications", "Online transaction history", "Deposit and outstanding balance collection"],
   },
 } satisfies Record<PlanId, PlanConfig>;
 
 export type Plans = typeof plans;
+
+export const enterprisePlan = { name: "Enterprise", price: null, action: "Contact Sales", features: ["Everything in Business", "Custom integrations", "Advanced access controls", "Custom operational workflows", "Dedicated onboarding and support", "Customised reporting and analytics"] } as const;
+
+// Eligibility is separate from readiness: payments remain unavailable until
+// settlement routing and the implementation have been approved and verified.
+export function canUseOnlineInvoicePayments(plan: PlanId): boolean {
+  return plan === "business" && onlineInvoicePaymentsReady;
+}
+export const onlineInvoicePaymentsReady: boolean = false;
 
 export function getPlan(id: PlanId): PlanConfig {
   return plans[id];

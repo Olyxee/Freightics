@@ -27,7 +27,7 @@
     "pino": "^9",
     "pino-http": "^10",
     "resend": "^6.12.2",
-    "zod": "catalog:"
+    "zod": "4.6.5"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",

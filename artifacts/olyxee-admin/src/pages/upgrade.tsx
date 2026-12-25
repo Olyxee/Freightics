@@ -50,28 +50,36 @@ function formatPrice(price: number): string {
 const TIERS: PlanId[] = ["free", "business"];
 
 const STARTER_CORE = [
-  "Customers, jobs & shipments",
-  "Air & sea workflows",
-  "Customer tracking & status updates",
-  "Invoicing, costs & billing",
-  "Margins & profit per job",
-  "Quotes & landed-cost estimates",
+  "Customer management",
+  "RFQ and email ingestion",
+  "Intelligent customer matching",
+  "Interactive quotations",
+  "Automatic shipment creation",
+  "Automatic invoicing",
+  "Air and sea freight management",
+  "Public shipment tracking",
+  "Customer notifications",
+  "Job costing and profitability",
+  "Financial reporting",
+  "Manual payment confirmation",
 ];
 
 const SCALE_CORE = [
-  "Workflow automation",
-  "Document & customs automation",
-  "Automatic follow-ups",
-  "AI assistant & call agent",
-  "Customer self-service portal",
-  "Carrier, customs & freight integrations",
+  "Secure invoice payment links",
+  "Online card and EFT payments",
+  "Direct settlement to your business bank account",
+  "Automatic payment verification",
+  "Automatic invoice reconciliation",
+  "Automated payment confirmation notifications",
+  "Online deposit and balance collection",
+  "Online transaction history",
 ];
 
 // Short, plain-language descriptions for this page (the catalog taglines are
 // longer marketing copy used elsewhere).
 const PLAN_BLURB: Record<string, string> = {
-  free: "Manage the job - the core system for running your freight work in one place.",
-  business: "Make the job faster, cheaper and easier to run. Save controller time, reduce cross-border mistakes, and protect your margins.",
+  free: "Manage your freight forwarding operations from quotation to delivery.",
+  business: "Automate your quotation-to-payment workflow and reduce manual administration.",
 };
 
 // One distinct icon per feature, matched by keyword so it keeps working if
@@ -191,7 +199,7 @@ const FEATURE_GROUPS = [
 function ComingSoonBadge() {
   return (
     <span className="inline-flex items-center rounded-full border border-neutral-300 bg-neutral-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-neutral-600">
-      Planned
+      Coming soon
     </span>
   );
 }
@@ -199,7 +207,7 @@ function ComingSoonBadge() {
 function FeatureValue({ value }: { value: boolean | string }) {
   if (value === true) return <Check className="mx-auto h-4 w-4 text-neutral-900" aria-label="Included" />;
   if (value === false) return <Minus className="mx-auto h-4 w-4 text-muted-foreground/40" aria-label="Not included" />;
-  if (value === "soon") return <Clock className="mx-auto h-4 w-4 text-neutral-500" aria-label="Planned" />;
+  if (value === "soon") return <Clock className="mx-auto h-4 w-4 text-neutral-500" aria-label="Coming soon" />;
   return <span className="text-xs font-medium">{value}</span>;
 }
 
@@ -301,7 +309,7 @@ export default function UpgradePage() {
         </Button>
         <header className="text-center">
         <h1 className="text-2xl font-bold tracking-tight">Choose how you run freight</h1>
-        <p className="mx-auto mt-2 max-w-xl text-sm text-muted-foreground">Starter manages the job. Scale automates the work around it.</p>
+        <p className="mx-auto mt-2 max-w-xl text-sm text-muted-foreground">Starter includes manual payment confirmation. Business adds online collection and reconciliation as those integrations become available.</p>
       </header>
 
       {errorMsg && (
@@ -327,7 +335,7 @@ export default function UpgradePage() {
                     <span className="rounded-full bg-neutral-950 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-white">Recommended</span>
                   )}
                 </div>
-                <p className="mt-3 min-h-12 text-lg font-semibold leading-snug">{id === "business" ? "Automate the work around every shipment." : "Run your freight jobs in one place."}</p>
+                <p className="mt-3 min-h-12 text-lg font-semibold leading-snug">{PLAN_BLURB[id]}</p>
               </div>
               <div className="mt-5 border-b border-border pb-5">
                 <div className="flex items-baseline gap-1">
@@ -344,18 +352,18 @@ export default function UpgradePage() {
               </div>
 
               <p className="mt-5 text-sm font-semibold text-foreground">
-                {id === "business" ? "Everything in Starter, plus" : "Included"}
+                {id === "business" ? "Everything in Starter, plus:" : "Included"}
               </p>
-              {id === "business" ? <div className="mt-3"><ComingSoonBadge /></div> : null}
               <ul className="mt-4 space-y-3">
                 {(id === "business" ? SCALE_CORE : STARTER_CORE).map((feature) => (
                   <li key={feature} className="flex items-center gap-3 text-sm">
                     <FeatureIcon label={feature} muted={id === "business"} />
                     <span>{feature}</span>
+                    {(id === "business" || ["RFQ and email ingestion", "Intelligent customer matching", "Interactive quotations", "Automatic shipment creation", "Automatic invoicing"].includes(feature)) && <ComingSoonBadge />}
                   </li>
                 ))}
               </ul>
-              {id === "free" ? <div className="mt-5 rounded-xl bg-muted/50 px-3 py-2.5 text-sm font-medium">Up to 100 status updates per month</div> : <p className="mt-5 text-xs leading-relaxed text-muted-foreground">Scale automation features are being released progressively and are not yet available.</p>}
+              <p className="mt-5 text-xs leading-relaxed text-muted-foreground">Features marked Coming Soon are not available yet. Payment processing fees are separate.</p>
 
               <div className="mt-7 flex-1" />
               {checkoutEnabled && (id === "free" || scaleBillingLive) ? (
@@ -403,7 +411,7 @@ export default function UpgradePage() {
 
       <details open className="group overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-4 px-5 py-4 sm:px-6">
-          <div><h2 className="text-sm font-semibold">Full plan comparison</h2><p className="mt-0.5 text-xs text-muted-foreground">Included, planned and unavailable features at a glance.</p></div>
+          <div><h2 className="text-sm font-semibold">Full plan comparison</h2></div>
           <ChevronDown className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-180" />
         </summary>
         <div className="overflow-x-auto">

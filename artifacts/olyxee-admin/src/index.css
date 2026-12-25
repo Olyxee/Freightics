@@ -305,3 +305,14 @@
     }
   }
 }
+/* Workspace surfaces use spacing and tone; controls keep their outlines.
+   Dashboard is intentionally outside this scope. */
+.workspace-soft-cards :is(div, section, article)[class*="rounded"][class~="border"] {
+  border-color: transparent;
+}
+.workspace-soft-cards :is(div, section, article)[class*="rounded"][class*="bg-card"] {
+  border-color: transparent;
+}
+.workspace-soft-cards :is(div, section)[class*="border-b"][class*="bg-muted"] {
+  border-bottom-color: transparent;
+}

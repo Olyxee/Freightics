@@ -306,7 +306,7 @@ export default function LoginPage() {
       </form>
 
       <p className="text-[10px] text-center text-[#b0b0b8] mt-10 tracking-[0.15em] uppercase">
-        Powered by Freightics
+        Powered by Olyxee
       </p>
     </AuthLayout>
   );

@@ -11,25 +11,24 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default:
-           // iOS-style filled control: brand fill, soft lift, deepens on hover
-           "bg-primary text-primary-foreground border border-primary-border shadow-sm hover:shadow-md",
+           "bg-zinc-100 text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100 border border-zinc-300 dark:border-zinc-600 shadow-sm hover:bg-zinc-200 dark:hover:bg-zinc-700",
         destructive:
-          "bg-destructive text-destructive-foreground border-destructive-border shadow-sm hover:shadow-md",
+          "bg-zinc-100 text-zinc-800 dark:bg-zinc-800 dark:text-zinc-100 border border-transparent shadow-sm hover:bg-zinc-200 dark:hover:bg-zinc-700",
         outline:
           // Sits on whatever surface it's placed on, thin border, faint lift
-          "border [border-color:var(--button-outline)] bg-card shadow-xs hover:bg-accent active:shadow-none",
+          "border border-zinc-300 dark:border-zinc-600 bg-background text-foreground shadow-none hover:bg-muted",
         secondary:
           // Soft grey fill, gentle lift
-          "border bg-secondary text-secondary-foreground border-secondary-border shadow-xs hover:shadow-sm",
+          "border border-transparent bg-secondary text-secondary-foreground shadow-none hover:bg-secondary/80",
         ghost: "border border-transparent hover:bg-accent",
-        link: "text-primary underline-offset-4 hover:underline",
+        link: "text-foreground underline-offset-4 hover:underline",
       },
       size: {
         // @replit changed sizes
-        default: "min-h-9 px-4 py-2",
-        sm: "min-h-8 rounded-md px-3 text-xs",
-        lg: "min-h-10 rounded-lg px-8",
-        icon: "h-9 w-9",
+        default: "min-h-11 sm:min-h-9 rounded-lg px-3.5 py-1.5",
+        sm: "min-h-10 sm:min-h-8 rounded-lg px-3 text-xs",
+        lg: "min-h-11 rounded-xl px-5",
+        icon: "h-11 w-11 sm:h-9 sm:w-9 rounded-lg",
       },
     },
     defaultVariants: {

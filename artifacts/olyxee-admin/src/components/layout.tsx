@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { PageTrail } from "./page-trail";
 import { Link, useLocation } from "wouter";
 import {
   LayoutDashboard, Users, Package, Wallet, FileText,
@@ -135,7 +136,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     <div className="flex flex-col h-full bg-sidebar text-sidebar-foreground">
       {/* Logo / Brand - logo (or initial fallback) + company name, always side
           by side so the brand is named even when a logo is uploaded. */}
-      <div className="flex items-center gap-2.5 px-5 h-14 border-b border-sidebar-border flex-shrink-0 min-w-0">
+      <div className="flex items-center gap-2.5 px-5 h-14 flex-shrink-0 min-w-0">
         {logoUrl ? (
           <img
             src={logoUrl}
@@ -176,8 +177,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       </nav>
 
       {/* Footer - profile + plan + settings now live in the top-bar account menu. */}
-      <div className="flex-shrink-0 border-t border-sidebar-border px-5 py-2.5">
-        <p className="text-[10px] text-sidebar-foreground/25 tracking-widest uppercase">Powered by Freightics</p>
+      <div className="flex-shrink-0 px-5 py-2.5">
+        <p className="text-[10px] text-sidebar-foreground/25 tracking-widest uppercase">Powered by Olyxee</p>
       </div>
     </div>
   );
@@ -188,12 +189,12 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       <InstallAppPrompt />
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
       {/* Desktop Sidebar */}
-      <aside className="hidden md:flex w-56 flex-col border-r border-border flex-shrink-0">
+      <aside className="hidden md:flex w-56 flex-col flex-shrink-0">
         <SidebarContent />
       </aside>
 
       {/* Mobile top bar */}
-      <div className="md:hidden fixed top-0 left-0 right-0 z-40 h-12 bg-sidebar border-b border-sidebar-border flex items-center px-4 gap-3">
+      <div className="md:hidden fixed top-0 left-0 right-0 z-40 h-12 bg-sidebar flex items-center px-4 gap-3">
         <Sheet>
           <SheetTrigger asChild>
             <Button variant="ghost" size="icon" className="h-8 w-8 text-sidebar-foreground">
@@ -225,7 +226,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           can still use the full container width on a 27" screen.
           Padding scales: tight on mobile, generous on desktop. */}
       <main className="flex-1 flex flex-col min-w-0 overflow-hidden md:mt-0 mt-12">
-        <div className="hidden h-14 shrink-0 items-center justify-end gap-3 border-b border-border/60 bg-background/90 px-6 backdrop-blur md:flex lg:px-8 xl:px-10">
+        <div className="hidden h-14 shrink-0 items-center justify-end gap-3 bg-background/90 px-6 backdrop-blur md:flex lg:px-8 xl:px-10">
           <button
             type="button"
             onClick={() => setIsDark(!isDark)}
@@ -240,14 +241,15 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
               {isDark ? <Moon className="h-3.5 w-3.5 text-indigo-400" /> : <Sun className="h-3.5 w-3.5 text-amber-500" />}
             </span>
           </button>
-          <div className="h-6 w-px bg-border" />
+
           <TopUser />
         </div>
         <div className="flex-1 overflow-auto">
           {/* No per-navigation entrance animation - pages swap instantly instead
               of sliding/scaling the whole frame in on every route change. */}
           <div className="mx-auto w-full max-w-screen-2xl px-4 py-4 sm:px-6 sm:py-6 lg:px-8 lg:py-8 xl:px-10">
-            {children}
+            <PageTrail />
+            <div className={location.split(/[?#]/)[0] === "/dashboard" ? undefined : "workspace-soft-cards"}>{children}</div>
           </div>
         </div>
       </main>

@@ -166,7 +166,9 @@ router.post("/billing/initialize", requireAuth, requireMinimumRole("owner"), asy
     // when it is in the configured CORS allowlist; otherwise we fall back to
     // the configured app URL. Never derive it from spoofable Host headers.
     const callbackUrl = `${trustedCallbackBase(req)}/billing/callback`;
-    const planCode = getPaystackPlanCode(planId);
+    // New agreements use explicitly provisioned price-versioned plans.
+    // Legacy environment mappings remain intact for existing subscriptions.
+    const planCode = planId === "free" ? process.env.PAYSTACK_STARTER_99_PLAN_CODE : process.env.PAYSTACK_BUSINESS_399_PLAN_CODE;
 
 if (!planCode) {
   res.status(503).json({

@@ -21,10 +21,10 @@ function CustomerAvatar({ name, size = "sm" }: { name: string; size?: "sm" | "lg
   );
 }
 
-function CreateCustomerDialog({ onSuccess, businessId }: { onSuccess: () => void; businessId: string }) {
+export function CreateCustomerDialog({ onSuccess, businessId, prefill, onCreated }: { onSuccess: () => void; businessId: string; prefill?: Record<string, unknown>; onCreated?: (customer: {id:string;fullName:string;email:string;companyName?:string|null})=>void }) {
   const [open, setOpen] = useState(false);
   const emptyForm = { fullName: "", email: "", phone: "", companyName: "", street: "", suburb: "", city: "", province: "", postalCode: "", country: "South Africa" };
-  const [form, setForm] = useState(emptyForm);
+  const [form, setForm] = useState(() => ({...emptyForm,fullName:String(prefill?.fullName || prefill?.name || ""),email:String(prefill?.email || ""),phone:String(prefill?.phone || ""),companyName:String(prefill?.companyName || ""),street:String(prefill?.address || "")}));
   const createMutation = useCreateCustomer();
 
   const billingAddress = [form.street, form.suburb, form.city, form.province, form.postalCode, form.country]
@@ -37,11 +37,12 @@ function CreateCustomerDialog({ onSuccess, businessId }: { onSuccess: () => void
     createMutation.mutate(
       { business_id: businessId, full_name: form.fullName.trim(), email: form.email.trim(), phone: form.phone.trim() || undefined, company_name: form.companyName.trim() || undefined, address: billingAddress || undefined },
       {
-        onSuccess: () => {
+        onSuccess: (customer) => {
           toast.success("Customer created successfully");
           setOpen(false);
           setForm(emptyForm);
           onSuccess();
+          onCreated?.({id:customer.id,fullName:customer.full_name,email:customer.email,companyName:customer.company_name});
         },
         onError: () => toast.error("Failed to create customer"),
       }
