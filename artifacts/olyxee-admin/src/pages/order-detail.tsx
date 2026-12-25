@@ -440,12 +440,14 @@ export default function OrderDetailPage() {
 
       {/* Navigation and the one primary page-level action */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <Link href="/orders">
-          <Button variant="ghost" size="sm" className="gap-1.5 -ml-2 text-muted-foreground">
-            <ArrowLeft className="h-4 w-4" /> Jobs
-          </Button>
-        </Link>
-        <Button variant="outline" size="sm" className="rounded-xl" onClick={openOrderEdit}><Edit className="mr-1 h-3.5 w-3.5"/>Edit order</Button>
+        <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+          <Link href="/dashboard" className="hover:underline">{companyName}</Link>
+          <span aria-hidden="true">/</span>
+          <Link href="/orders" className="hover:underline">Jobs</Link>
+          <span aria-hidden="true">/</span>
+          <span aria-current="page" className="break-all font-medium text-foreground">{order.job_number ?? order.order_reference ?? order.tracking_id}</span>
+        </nav>
+        <Button variant="outline" size="sm" className="rounded-xl self-start" onClick={openOrderEdit}><Edit className="mr-1 h-3.5 w-3.5"/>Edit shipment</Button>
       </div>
 
       <Dialog open={editOpen} onOpenChange={setEditOpen}>
@@ -487,28 +489,22 @@ export default function OrderDetailPage() {
       <Sheet open={customerEditOpen} onOpenChange={setCustomerEditOpen}><SheetContent className="w-full sm:w-[420px] overflow-y-auto"><SheetHeader><SheetTitle>Edit customer information</SheetTitle></SheetHeader><p className="mt-2 text-sm text-muted-foreground">Changes apply to this customer everywhere, including future invoices.</p><form className="mt-6 space-y-4" onSubmit={saveCustomer}><div className="space-y-1.5"><Label>Full name</Label><Input value={customerForm.fullName} onChange={e=>setCustomerForm(f=>({...f,fullName:e.target.value}))} required/></div><div className="space-y-1.5"><Label>Company</Label><Input value={customerForm.companyName} onChange={e=>setCustomerForm(f=>({...f,companyName:e.target.value}))} placeholder="Optional"/></div><div className="grid gap-4 sm:grid-cols-2"><div className="space-y-1.5"><Label>Email</Label><Input type="email" value={customerForm.email} onChange={e=>setCustomerForm(f=>({...f,email:e.target.value}))} required/></div><div className="space-y-1.5"><Label>Phone</Label><Input value={customerForm.phone} onChange={e=>setCustomerForm(f=>({...f,phone:e.target.value}))} placeholder="Optional"/></div></div><div className="space-y-1.5"><Label>Billing / delivery address</Label><textarea className="flex min-h-24 w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm outline-none focus-visible:ring-1 focus-visible:ring-ring" value={customerForm.address} onChange={e=>setCustomerForm(f=>({...f,address:e.target.value}))} placeholder="Street, city, province, postal code"/></div><Button className="w-full rounded-xl" disabled={updateCustomer.isPending}>{updateCustomer.isPending?'Saving...':'Save customer information'}</Button></form></SheetContent></Sheet>
 
       {/* Order identity */}
-      <div className="overflow-hidden rounded-3xl border border-border/70 bg-card shadow-sm">
-        <div
-          className="relative flex min-h-52 items-end bg-cover bg-center p-5 sm:p-6"
-          style={{ backgroundImage: "url('/order-overview-background.png')" }}
-        >
-          <div className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-slate-950/65 to-slate-950/20" />
+      <div className="relative isolate overflow-hidden rounded-3xl bg-slate-950 bg-cover bg-center text-white shadow-sm"
+        style={{ backgroundImage: "url('/order-overview-background.png')" }}>
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-gradient-to-b from-slate-950/35 to-slate-950/90" />
+        <div className="relative flex min-h-36 items-end p-5 sm:min-h-48 sm:p-6">
           <div className="relative z-10 flex w-full flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.15em] text-white/75">Job overview</p>
               <h1 className="mt-2 text-2xl font-bold tracking-tight text-white sm:text-3xl">{order.job_number ?? order.order_reference ?? order.tracking_id}</h1>
-              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-white/70">
-                <span className="font-mono">{companyName} Tracking ID: {order.tracking_id}</span><span>•</span><span>Created {displayDate(order.created_at, "MMM d, yyyy · HH:mm")}</span>
-              </div>
             </div>
             <div className="flex flex-wrap items-center gap-2"><StatusBadge status={order.current_status} />{order.transport_mode && <span className="rounded-lg border border-white/20 bg-black/30 px-2.5 py-1 text-xs font-semibold uppercase tracking-wide text-white backdrop-blur-sm">{TRANSPORT_MODE_LABELS[order.transport_mode as TransportMode] ?? order.transport_mode}</span>}</div>
           </div>
         </div>
-        <div className="grid border-t border-border/60 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="p-4 sm:p-5 border-b border-border/60 sm:border-r lg:border-b-0"><div className="flex items-center gap-2 text-xs font-medium text-muted-foreground"><ReceiptText className="h-4 w-4"/>Billing</div><p className={`mt-2 text-sm font-semibold ${billingStatus === "PAID" ? "text-emerald-700" : billingStatus === "AWAITING_PAYMENT" ? "text-amber-700" : "text-foreground"}`}>{isPostpaid ? "POSTPAID" : "PREPAID"} · {billingLabel}</p><p className="mt-0.5 text-xs text-muted-foreground">{isPostpaid ? "Invoiced after delivery" : "Payment before shipment"}</p>{order.invoice_id && <Link href={`/invoices/${order.invoice_id}`} className="mt-1 inline-block text-xs text-primary hover:underline">View invoice</Link>}</div>
-          <div className="p-4 sm:p-5 border-b border-border/60 lg:border-b-0 lg:border-r"><div className="flex items-center gap-2 text-xs font-medium text-muted-foreground"><Package className="h-4 w-4"/>Shipment</div><p className="mt-2 text-sm font-semibold">{order.transport_mode ? logisticsStatusLabel(order.current_status) : order.current_status}</p><p className="mt-1 text-xs text-muted-foreground">{order.shipment_boxes?.length ? `${order.shipment_boxes.length} ${order.shipment_boxes.length === 1 ? "box" : "boxes"} · ${order.weight || "Weight pending"}` : (shipmentUpdatesUnlocked ? "Updates available" : paymentConfirmed ? "Waiting for warehouse" : "Starts after payment")}</p></div>
-          <div className="p-4 sm:p-5 border-b border-border/60 sm:border-r sm:border-b-0"><div className="flex items-center gap-2 text-xs font-medium text-muted-foreground"><MapPin className="h-4 w-4"/>Route</div><p className="mt-2 truncate text-sm font-semibold">{order.origin || "Origin not added"} → {order.destination || "Destination not added"}</p>{order.estimated_delivery_date && <p className="mt-1 text-xs text-muted-foreground">ETA {displayDate(order.estimated_delivery_date, "MMM d, yyyy")}</p>}</div>
-          <div className="p-4 sm:p-5"><div className="flex items-center justify-between gap-2"><div className="flex items-center gap-2 text-xs font-medium text-muted-foreground"><User className="h-4 w-4"/>Customer</div>{order.customers&&<button type="button" onClick={openCustomerEdit} className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"><Edit className="h-3 w-3"/>Edit</button>}</div>{order.customers ? <><Link href={`/customers/${order.customers.id}`} className="mt-2 flex items-center gap-1 text-sm font-semibold hover:text-primary">{order.customers.full_name}<ExternalLink className="h-3 w-3"/></Link><p className="mt-1 truncate text-xs text-muted-foreground">{order.customers.company_name || order.customers.email}</p></> : <p className="mt-2 text-sm text-muted-foreground">No customer linked</p>}</div>
+        <div className="relative grid bg-black/20 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="p-4 sm:p-5 border-b border-white/15 sm:border-r lg:border-b-0"><div className="flex items-center gap-2 text-xs font-medium text-white/75"><ReceiptText className="h-4 w-4"/>Billing</div><p className={`mt-2 text-sm font-semibold ${billingStatus === "PAID" ? "text-emerald-200" : billingStatus === "AWAITING_PAYMENT" ? "text-amber-200" : "text-white"}`}>{isPostpaid ? "POSTPAID" : "PREPAID"} · {billingLabel}</p><p className="mt-0.5 text-xs text-white/75">{isPostpaid ? "Invoiced after delivery" : "Payment before shipment"}</p>{order.invoice_id && <Link href={`/invoices/${order.invoice_id}`} className="mt-1 inline-block text-xs text-white hover:underline">View invoice</Link>}</div>
+          <div className="p-4 sm:p-5 border-b border-white/15 lg:border-b-0 lg:border-r"><div className="flex items-center gap-2 text-xs font-medium text-white/75"><Package className="h-4 w-4"/>Shipment</div><p className="mt-2 text-sm font-semibold">{order.transport_mode ? logisticsStatusLabel(order.current_status) : order.current_status}</p><p className="mt-1 text-xs text-white/75">{order.shipment_boxes?.length ? `${order.shipment_boxes.length} ${order.shipment_boxes.length === 1 ? "box" : "boxes"} · ${order.weight || "Weight pending"}` : (shipmentUpdatesUnlocked ? "Updates available" : paymentConfirmed ? "Waiting for warehouse" : "Starts after payment")}</p></div>
+          <div className="p-4 sm:p-5 border-b border-white/15 sm:border-r sm:border-b-0"><div className="flex items-center gap-2 text-xs font-medium text-white/75"><MapPin className="h-4 w-4"/>Route</div><p className="mt-2 truncate text-sm font-semibold">{order.origin || "Origin not added"} → {order.destination || "Destination not added"}</p>{order.estimated_delivery_date && <p className="mt-1 text-xs text-white/75">ETA {displayDate(order.estimated_delivery_date, "MMM d, yyyy")}</p>}</div>
+          <div className="p-4 sm:p-5"><div className="flex items-center justify-between gap-2"><div className="flex items-center gap-2 text-xs font-medium text-white/75"><User className="h-4 w-4"/>Customer</div>{order.customers&&<button type="button" onClick={openCustomerEdit} className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-white/75 transition-colors hover:bg-white/15 hover:text-white"><Edit className="h-3 w-3"/>Edit</button>}</div>{order.customers ? <><Link href={`/customers/${order.customers.id}`} className="mt-2 flex items-center gap-1 text-sm font-semibold hover:text-white">{order.customers.full_name}<ExternalLink className="h-3 w-3"/></Link><p className="mt-1 truncate text-xs text-white/75">{order.customers.company_name || order.customers.email}</p></> : <p className="mt-2 text-sm text-white/75">No customer linked</p>}</div>
         </div>
       </div>
 
@@ -794,7 +790,6 @@ export default function OrderDetailPage() {
                   <div className="rounded-xl bg-muted/40 p-3"><p className="text-[11px] text-muted-foreground">From the supplier / warehouse / courier · staff only</p><p className="mt-1 text-sm font-mono font-semibold">{order.supplier_tracking_number}</p></div>
                 ) : (
                   <div className="space-y-2">
-                    <p className="text-sm text-muted-foreground">Optional. Add it whenever the supplier, warehouse, or courier provides one - it never blocks the shipment.</p>
                     {/* Supplier tracking is optional and can be added at any pre-delivery
                         stage. For PREPAID it still requires payment first (the API
                         enforces that); POSTPAID can add it any time. */}
@@ -802,7 +797,6 @@ export default function OrderDetailPage() {
                       <div className="space-y-2 rounded-xl border bg-muted/20 p-3">
                         <Input value={supplierTracking} onChange={e => setSupplierTracking(e.target.value)} placeholder="Enter supplier tracking number"/>
                         <Button className="w-full rounded-xl" size="sm" disabled={savingSupplierTracking || !supplierTracking.trim()} onClick={saveSupplierTracking}>{order.current_status === "PENDING_TRACKING_NUMBER" ? "Save & mark received from supplier" : "Save supplier tracking number"}</Button>
-                        <p className="text-[11px] leading-4 text-muted-foreground">This number is internal and is never shown to the customer.</p>
                       </div>
                     ) : !paymentConfirmed && !isPostpaid ? (
                       <p className="text-[11px] text-amber-700">Confirm payment first to record a supplier tracking number.</p>
@@ -813,7 +807,6 @@ export default function OrderDetailPage() {
               {order.invoice_id && <div className="space-y-2 rounded-xl border p-3"><p className="text-muted-foreground uppercase font-medium">Invoice</p><p className={`text-sm font-semibold ${invoiceStatus === "paid" ? "text-green-700" : "text-amber-700"}`}>{invoiceStatus === "paid" ? "Paid · manually confirmed" : "Pending payment · confirmation required"}</p><Link className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline" href={`/invoices/${order.invoice_id}`}>Open invoice <ExternalLink className="h-3 w-3" /></Link></div>}
               {!order.invoice_id && <div className={`space-y-2 rounded-xl border p-3 ${isPostpaid && isDelivered ? "border-primary/50 bg-primary/[0.05]" : "border-t"}`}>
                 <p className={`uppercase font-medium ${isPostpaid && isDelivered ? "text-primary" : "text-muted-foreground"}`}>{isPostpaid && isDelivered ? "Final step - invoice & close this Job" : "Generate invoice"}</p>
-                {isPostpaid && isDelivered && <p className="text-xs text-muted-foreground">Delivered. Enter the final amount and we’ll create the invoice and email it to the customer. Confirm payment afterwards to fully close the Job.</p>}
                 <div className="space-y-1">
                   <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Charge the customer</p>
                   <Input value={invoiceSubtotal} onChange={e=>setInvoiceSubtotal(e.target.value)} placeholder="Subtotal (ZAR)"/>

@@ -10,7 +10,10 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { ArrowRight, Building2, Mail, MapPin, Phone, Plus, ReceiptText, Search, UserRound, Users } from "lucide-react";
+import { Building2, Mail, MapPin, MoreHorizontal, Phone, Plus, ReceiptText, Search, Trash2, UserRound, Users } from "lucide-react";
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
 import { safeFormatDate } from "@/lib/date-utils";
 
@@ -97,6 +100,34 @@ export function CreateCustomerDialog({ onSuccess, businessId, prefill, onCreated
 //   "any"  → don't send the param
 //   "yes"  → hasX=true
 //   "no"   → hasX=false
+function CustomerActions({ id, name }: { id: string; name: string }) {
+  const [, navigate] = useLocation();
+  const cache = useQueryClient();
+  const remove = useMutation({
+    mutationFn: () => apiFetch(`/api/customers/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    onSuccess: async () => {
+      await cache.invalidateQueries({ queryKey: ["customers"] });
+      toast.success("Customer deleted");
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+  return (
+    <div onClick={event => event.stopPropagation()}>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon" aria-label={`Actions for ${name}`}><MoreHorizontal aria-hidden="true" /></Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem onSelect={() => navigate(`/customers/${id}`)}>View customer</DropdownMenuItem>
+          <DropdownMenuItem disabled={remove.isPending} onSelect={() => {
+            if (window.confirm(`Permanently delete ${name}?`)) remove.mutate();
+          }}><Trash2 aria-hidden="true" className="mr-2 h-4 w-4" /> Delete</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
+}
+
 export default function CustomersPage() {
   const [, navigate] = useLocation();
   const { user } = useAuth();
@@ -126,10 +157,10 @@ export default function CustomersPage() {
       >
         <div className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/55 to-black/15" />
         <div className="relative z-10 max-w-xl">
-          <h1 className="mt-2 text-3xl font-bold tracking-tight text-white">Customers</h1>
-          <p className="mt-2 text-4xl font-bold tabular-nums text-white" aria-label={workspaceCustomers ? `${workspaceCustomers.total} total customers` : "Customer total unavailable"}>
-            {workspaceCustomers?.total.toLocaleString() ?? "—"}
-          </p>
+          <h1 className="flex flex-wrap items-baseline gap-x-3 font-bold tracking-tight text-white">
+            {workspaceCustomers && <span className="text-5xl tabular-nums sm:text-6xl">{workspaceCustomers.total.toLocaleString()}</span>}
+            <span className="text-2xl sm:text-3xl">{workspaceCustomers?.total === 1 ? "Customer" : "Customers"}</span>
+          </h1>
         </div>
         <div className="relative z-10">
           <CreateCustomerDialog onSuccess={() => refetch()} businessId={user?.businessId ?? ""} />
@@ -190,12 +221,20 @@ export default function CustomersPage() {
                       <TableCell className="text-muted-foreground text-sm">
                         {safeFormatDate(customer.created_at, "MMM d, yyyy")}
                       </TableCell>
-                      <TableCell><ArrowRight className="h-4 w-4 text-muted-foreground/40 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" /></TableCell>
+                      <TableCell><CustomerActions id={customer.id} name={customer.full_name} /></TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
               </Table></div>
-              <div className="divide-y divide-border/60 md:hidden">{data.customers.map(customer => <Link key={customer.id} href={`/customers/${customer.id}`} className="flex items-center gap-3 p-4"><CustomerAvatar name={customer.full_name} /><div className="min-w-0 flex-1"><p className="truncate font-semibold">{customer.full_name}</p><p className="mt-1 truncate text-xs text-muted-foreground">{customer.company_name || customer.email}</p></div><ArrowRight className="h-4 w-4 text-muted-foreground" /></Link>)}</div>
+              <div className="divide-y divide-border/60 md:hidden">{data.customers.map(customer => (
+                <div key={customer.id} className="flex items-center gap-2 p-4">
+                  <Link href={`/customers/${customer.id}`} className="flex min-w-0 flex-1 items-center gap-3">
+                    <CustomerAvatar name={customer.full_name} />
+                    <div className="min-w-0"><p className="truncate font-semibold">{customer.full_name}</p><p className="mt-1 truncate text-xs text-muted-foreground">{customer.company_name || customer.email}</p></div>
+                  </Link>
+                  <CustomerActions id={customer.id} name={customer.full_name} />
+                </div>
+              ))}</div>
 
               {data.total > 20 && (
                 <div className="flex items-center justify-between px-6 py-4 border-t">

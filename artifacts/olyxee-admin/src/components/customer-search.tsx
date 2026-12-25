@@ -14,12 +14,14 @@ type Customer = {
 };
 export function CustomerSearch({
   onSelect,
+  showRecent = false,
 }: {
   onSelect: (customer: Customer) => void;
+  showRecent?: boolean;
 }) {
   const [text, setText] = useState("");
   const [search, setSearch] = useState("");
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(showRecent);
   const [active, setActive] = useState(-1);
   useEffect(() => {
     const timer = setTimeout(() => setSearch(text.trim()), 250);
@@ -29,9 +31,9 @@ export function CustomerSearch({
     queryKey: ["customer-picker", search],
     queryFn: () =>
       apiFetch<{ data: Customer[]; total: number }>("/api/customers", {
-        query: { search, limit: 10 },
+        query: { search: search || undefined, limit: 10, sort: "newest" },
       }),
-    enabled: search.length >= 2,
+    enabled: open && (search.length >= 2 || (showRecent && !search)),
   });
   const current = text.trim() === search;
   const rows = current ? result.data?.data || [] : [];
@@ -86,6 +88,7 @@ export function CustomerSearch({
             className="max-h-64 overflow-y-auto"
           >
             {text.trim().length >= 2 && (!current || result.isFetching) && <div aria-hidden="true" className="space-y-4 p-3">{[0,1,2].map(i=><div key={i} className="space-y-2"><Skeleton className="h-4 w-40"/><Skeleton className="h-3 w-56 max-w-full"/></div>)}</div>}
+            {showRecent && !text.trim() && <p className="px-3 py-2 text-xs font-medium text-muted-foreground">Recent customers</p>}
             {!result.isFetching && rows.map((customer, i) => (
               <div
                 key={customer.id}
@@ -110,7 +113,9 @@ export function CustomerSearch({
             role="status"
             className="px-3 py-2 text-xs text-muted-foreground"
           >
-            {text.trim().length < 2
+            {showRecent && !text.trim()
+              ? !current || result.isFetching ? "Loading recent customers…" : result.isError ? "Could not load customers." : rows.length ? "Type to search all customers." : "No customers yet."
+              : text.trim().length < 2
               ? "Type at least 2 characters to find a customer."
               : !current || result.isFetching
                 ? "Searching…"

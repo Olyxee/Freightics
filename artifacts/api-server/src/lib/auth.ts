@@ -2,7 +2,7 @@ import { db, usersTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import type { Request, Response, NextFunction } from "express";
 import { SESSION_COOKIE, verifySession } from "./session";
-import { DEMO_USER_ID, DEMO_BUSINESS_ID } from "../routes/auth";
+import { DEMO_USER_ID } from "../routes/auth";
 
 export type AppRole = "owner" | "admin" | "staff";
 const ROLE_RANK: Record<AppRole, number> = { staff: 1, admin: 2, owner: 3 };
@@ -19,12 +19,8 @@ export async function requireAuth(
     return;
   }
 
-  // Demo session - fully hardcoded, no database needed.
   if (payload.userId === DEMO_USER_ID) {
-    (req as any).businessId = DEMO_BUSINESS_ID;
-    (req as any).userId = DEMO_USER_ID;
-    (req as any).role = "owner" satisfies AppRole;
-    next();
+    res.status(401).json({ error: "Demo account retired" });
     return;
   }
 

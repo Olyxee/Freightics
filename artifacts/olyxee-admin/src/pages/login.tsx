@@ -186,7 +186,7 @@ export default function LoginPage() {
             autoComplete="email"
             inputMode="email"
             required
-            placeholder={mode === "signin" ? "you@company.com or demo" : "you@company.com"}
+            placeholder="you@company.com"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             className={fieldClass}

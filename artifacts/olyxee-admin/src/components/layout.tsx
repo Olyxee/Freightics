@@ -86,12 +86,18 @@ function TopUser() {
   );
 }
 
-const NAV_ITEMS = [
-  { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { href: "/customers", label: "Customers", icon: Users },
-  { href: "/orders", label: "Jobs", icon: Package },
-  { href: "/quotes", label: "Quotations", icon: FileText },
-  { href: "/finance", label: "Finance", icon: Wallet },
+const NAV_GROUPS = [
+  { label: "Overview", items: [
+    { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+  ] },
+  { label: "Freight operations", items: [
+    { href: "/customers", label: "Customers", icon: Users },
+    { href: "/quotes", label: "Quotations", icon: FileText },
+    { href: "/orders", label: "Jobs", icon: Package },
+  ] },
+  { label: "Finance", items: [
+    { href: "/finance", label: "Finance", icon: Wallet },
+  ] },
 ];
 
 // A single nav row used for every sidebar link so the active treatment -
@@ -154,11 +160,10 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
         </span>
       </div>
 
-      {/* Primary nav - the three core workspace destinations sit at the top on
-          their own so the everyday navigation stays uncluttered. */}
-      <nav className="flex-1 px-3 py-4 overflow-y-auto">
-        <div className="space-y-0.5">
-          {NAV_ITEMS.map((item) => (
+      <nav aria-label="Workspace" className="flex-1 space-y-4 overflow-y-auto px-3 py-4">
+        {NAV_GROUPS.map(group => (
+        <div key={group.label} role="group" aria-label={group.label} className="space-y-0.5">
+          {group.items.map((item) => (
             <NavLink
               key={item.href}
               href={item.href}
@@ -173,6 +178,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
             />
           ))}
         </div>
+        ))}
       </nav>
 
       {/* Footer - profile + plan + settings now live in the top-bar account menu. */}

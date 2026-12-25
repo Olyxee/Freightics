@@ -127,17 +127,26 @@ export default function CustomerDetailPage() {
               <Edit className="h-4 w-4" /> Edit profile
             </Button>
           </SheetTrigger>
-          <SheetContent className="w-full sm:w-[400px] overflow-y-auto">
-            <SheetHeader><SheetTitle>Edit Customer</SheetTitle></SheetHeader>
-            <form onSubmit={handleUpdate} className="mt-6 space-y-4">
-              <div className="space-y-2"><Label>Full Name *</Label><Input value={form.full_name} onChange={e => setForm(f => ({ ...f, full_name: e.target.value }))} required /></div>
-              <div className="space-y-2"><Label>Email *</Label><Input type="email" value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} required /></div>
-              <div className="space-y-2"><Label>Phone</Label><Input value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} /></div>
-              <div className="space-y-2"><Label>Company</Label><Input value={form.company_name} onChange={e => setForm(f => ({ ...f, company_name: e.target.value }))} /></div>
-              <div className="space-y-2"><Label>Address</Label><Input value={form.address} onChange={e => setForm(f => ({ ...f, address: e.target.value }))} /></div>
-              <Button type="submit" className="w-full" disabled={updateMutation.isPending}>
-                {updateMutation.isPending ? "Saving..." : "Save Changes"}
-              </Button>
+          <SheetContent className="flex w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-lg">
+            <SheetHeader className="px-5 pb-4 pt-6 text-left sm:px-6"><SheetTitle>Edit customer</SheetTitle></SheetHeader>
+            <form onSubmit={handleUpdate} className="flex min-h-0 flex-1 flex-col">
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 pb-6 sm:px-6">
+                <fieldset className="grid gap-4 rounded-xl bg-muted/40 p-4 sm:grid-cols-2">
+                  <legend className="px-1 text-sm font-semibold">Contact</legend>
+                  <div className="space-y-2 sm:col-span-2"><Label htmlFor="edit-customer-name">Full name *</Label><Input id="edit-customer-name" autoComplete="name" value={form.full_name} onChange={e => setForm(f => ({ ...f, full_name: e.target.value }))} required /></div>
+                  <div className="min-w-0 space-y-2"><Label htmlFor="edit-customer-email">Email *</Label><Input id="edit-customer-email" type="email" autoComplete="email" value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} required /></div>
+                  <div className="min-w-0 space-y-2"><Label htmlFor="edit-customer-phone">Phone</Label><Input id="edit-customer-phone" type="tel" autoComplete="tel" value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} /></div>
+                </fieldset>
+                <fieldset className="space-y-4 rounded-xl bg-muted/40 p-4">
+                  <legend className="px-1 text-sm font-semibold">Company and billing</legend>
+                  <div className="space-y-2"><Label htmlFor="edit-customer-company">Company</Label><Input id="edit-customer-company" autoComplete="organization" value={form.company_name} onChange={e => setForm(f => ({ ...f, company_name: e.target.value }))} /></div>
+                  <div className="space-y-2"><Label htmlFor="edit-customer-address">Billing address</Label><textarea id="edit-customer-address" autoComplete="street-address" rows={3} className="w-full rounded-lg border border-input bg-background px-3 py-2 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:text-sm" value={form.address} onChange={e => setForm(f => ({ ...f, address: e.target.value }))} /></div>
+                </fieldset>
+              </div>
+              <div className="flex shrink-0 justify-end gap-2 border-t bg-background px-5 py-4 sm:px-6">
+                <Button type="button" variant="ghost" disabled={updateMutation.isPending} onClick={() => setEditOpen(false)}>Cancel</Button>
+                <Button type="submit" disabled={updateMutation.isPending}>{updateMutation.isPending ? "Saving…" : "Save changes"}</Button>
+              </div>
             </form>
           </SheetContent>
         </Sheet><Button variant="ghost" className="rounded-xl bg-black/20 text-white hover:bg-destructive/80 hover:text-white" disabled={deleteMutation.isPending} onClick={() => { if (window.confirm(`Delete ${customer.full_name}? This is permanent and requires their orders to be deleted first.`)) deleteMutation.mutate(); }}><Trash2 className="mr-1.5 h-4 w-4" />Delete</Button></div>

@@ -18,6 +18,7 @@ export function PageTrail() {
   const section = sections[parts[0]];
   if (!section) return null;
   const detail = parts.length > 1;
+  if (parts[0] === "orders" && detail) return null;
   const current = parts[1] === "new" ? "Create" : parts[1] === "edit" || parts[2] === "edit" ? "Edit" : "Details";
   return <div className="mb-4 flex min-h-9 flex-wrap items-center gap-x-4 gap-y-2">
     {detail && <Link href={section.href} aria-label={`Back to ${section.label}`} className="inline-flex min-h-10 items-center gap-0.5 rounded-lg pr-3 text-sm font-medium text-primary transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ChevronLeft aria-hidden="true" className="h-6 w-6" />{section.label}</Link>}

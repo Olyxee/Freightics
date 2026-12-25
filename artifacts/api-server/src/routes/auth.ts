@@ -268,27 +268,6 @@ router.post("/auth/login", async (req, res) => {
   const rawEmail = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
   const rawPassword = typeof req.body?.password === "string" ? req.body.password : "";
 
-  // Hardcoded demo credentials - works even when the database is unavailable.
-  // Gated to non-production so it is never an auth-bypass path in a deployed app.
-  if (
-    process.env.NODE_ENV !== "production" &&
-    (rawEmail === "demo" || rawEmail === "demo@demo.com") &&
-    rawPassword === "demo"
-  ) {
-    // Best-effort: make sure the demo business/user rows exist so demo writes
-    // (create customer/order) don't fail the business_id foreign key. A DB
-    // failure here must not block login, which is meant to work even when the
-    // database is unavailable.
-    try {
-      await ensureDemoSeed();
-    } catch (err) {
-      req.log.warn({ err }, "Demo seed failed; demo writes may not work");
-    }
-    const token = signSession(DEMO_USER_ID);
-    res.cookie(SESSION_COOKIE, token, sessionCookieOptions());
-    res.json({ user: DEMO_USER });
-    return;
-  }
 
   const parsed = LoginBody.safeParse(req.body);
   if (!parsed.success) {
@@ -493,7 +472,7 @@ router.put("/auth/me", async (req, res) => {
   // Demo session is fully hardcoded and has no database row - mirror the
   // bypass in requireAuth so the profile page doesn't 401. Updates are a no-op.
   if (payload.userId === DEMO_USER_ID) {
-    res.json({ user: DEMO_USER });
+    res.status(401).json({ error: "Demo account retired" });
     return;
   }
 
@@ -582,7 +561,7 @@ router.get("/auth/me", async (req, res) => {
   // Demo session is fully hardcoded and has no database row - mirror the
   // bypass in requireAuth so session restore works on refresh.
   if (payload.userId === DEMO_USER_ID) {
-    res.json({ user: DEMO_USER });
+    res.status(401).json({ error: "Demo account retired" });
     return;
   }
 
