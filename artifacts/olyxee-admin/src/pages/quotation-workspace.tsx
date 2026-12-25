@@ -1,12 +1,21 @@
 import { Button } from "@/components/ui/button";
 import { useState, useEffect } from "react";
 import { apiFetch } from "@/lib/api";
+import { useQueryClient } from "@tanstack/react-query";
 import { useTheme } from "@/contexts/theme-context";
+import { useAuth } from "@/contexts/auth-context";
+import { useBusiness } from "@/hooks/use-supabase-queries";
 import { ChevronLeft } from "lucide-react";
 
 export default function QuotationWorkspace({ initial, close, startEditing = false }: { initial: Record<string, unknown>; close: () => void; startEditing?: boolean }) {
   const { logoUrl, businessName } = useTheme();
-  const [fields, setFields] = useState<Record<string, string>>(() => Object.fromEntries(Object.entries(initial).map(([k,v]) => [k,String(v ?? "")])));
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
+  const { data: business } = useBusiness(user?.businessId);
+  const [fields, setFields] = useState<Record<string, string>>(() => ({
+    ...Object.fromEntries(Object.entries(initial).map(([key, value]) => [key, String(value ?? "")])),
+    destination: String(initial.destination ?? "").trim() || "South Africa",
+  }));
   const [preview, setPreview] = useState(false);
   const [saved, setSaved] = useState(false);
   const [charges, setCharges] = useState([{description:"Freight",quantity:1,rate:0},{description:"Origin handling",quantity:1,rate:0},{description:"Destination handling",quantity:1,rate:0}]);
@@ -25,7 +34,17 @@ export default function QuotationWorkspace({ initial, close, startEditing = fals
       const customerId=record?.customerId || String(initial.customerId || "");
       if(!customerId)throw new Error("Select a customer before saving.");
       const body={requestId,customerId,shipmentDetails:fields,currency:"ZAR",terms:fields.terms || "",validUntil:fields.validUntil || undefined,items:charges.map(line=>({description:line.description,quantity:line.quantity,unitPrice:line.rate,category:"freight"})),...(record?{version:record.version}:{})};
-      const persisted=await apiFetch<any>(record?`/api/quotes/${record.id}`:"/api/quotes",{method:record?"PUT":"POST",body});setRecord(persisted);setSaved(true);
+      const persisted = await apiFetch<{id:string;version:string;requestId:string;customerId:string;reference:string;status:string;total:string}>(
+        record ? `/api/quotes/${record.id}` : "/api/quotes",
+        { method: record ? "PUT" : "POST", body },
+      );
+      setRecord(persisted);
+      queryClient.setQueryData<{data: Array<{id:string}>}>(["quotes"], previous => ({
+        data: [persisted, ...(previous?.data ?? []).filter(quote => quote.id !== persisted.id)],
+      }));
+      void queryClient.invalidateQueries({ queryKey: ["quotes"] });
+      void queryClient.invalidateQueries({ queryKey: ["quote-requests"] });
+      setSaved(true);
     }catch(e){setError(e instanceof Error?e.message:"Could not save quotation")}finally{setSaving(false)}
   };
   if(loading)return <div role="status" className="p-6">Loading saved quotation…</div>;
@@ -43,19 +62,29 @@ export default function QuotationWorkspace({ initial, close, startEditing = fals
       <footer className="border-t pt-5 text-xs text-muted-foreground">Request for pricing. Rates and commercial terms are prepared in the quotation.</footer>
     </article>
   </section>;
-  const labels: Record<string,string> = { companyName: "Customer / billing party", email: "Quotation recipient email", origin: "Origin", destination: "Destination", cargoType: "Cargo description", weight: "Gross weight (kg)", dimensions: "Dimensions (cm)", transportMode: "Transport mode", incoterm: "Incoterm and named place", cargoReadyDate: "Cargo ready date", transitTime: "Estimated transit time", validUntil: "Quotation valid until", currency: "Currency", freight: "Freight charge", originCharges: "Origin charges", destinationCharges: "Destination charges", terms: "Terms and exclusions" };
+  const labels: Record<string,string> = { companyName: "Customer / billing party", email: "Quotation recipient email", origin: "Origin", destination: "Destination", cargoType: "Cargo description", weight: "Gross weight (kg)", dimensions: "Dimensions (cm)", transportMode: "Transport mode", incoterm: "Incoterm", cargoReadyDate: "Cargo ready date", validUntil: "Quotation valid until", currency: "Currency", freight: "Freight charge", originCharges: "Origin charges", destinationCharges: "Destination charges", terms: "Terms and exclusions" };
   const missing = ["companyName", "email", "origin", "destination", "cargoType", "transportMode", "validUntil", "terms"].filter(k => !fields[k]?.trim());
-  const total = charges.reduce((sum,line) => sum + line.quantity * line.rate, 0);
+  const total = charges.reduce((sum, line) => sum + line.quantity * line.rate, 0);
+  const money = (amount: number) => amount.toLocaleString("en-ZA", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const options: Record<string, string[]> = { transportMode: ["AIR", "SEA", "ROAD"], incoterm: ["EXW", "FCA", "CPT", "CIP", "DAP", "DPU", "DDP", "FAS", "FOB", "CFR", "CIF"] };
   return <section className="mx-auto max-w-4xl space-y-4">
     <div className="flex items-center justify-between gap-3"><Button variant="ghost" onClick={()=>{setPreparing(false);setPreview(false)}} className="gap-1"><ChevronLeft className="h-4 w-4" />RFQ</Button><span className="rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">{preview ? "Preview" : "Draft"}</span></div>
     {missing.length > 0 && !preview && <details className="rounded-xl bg-muted/50 px-4 py-3 text-sm"><summary className="cursor-pointer text-muted-foreground">{missing.length} details to complete</summary><p className="pt-2 text-xs leading-relaxed text-muted-foreground">{missing.map(k=>labels[k]).join(", ")}</p></details>}
-    <article className="mx-auto max-w-4xl rounded-2xl bg-card p-5 shadow-sm sm:p-8">
-      <header className="mb-8 flex flex-wrap items-start justify-between gap-5 pb-2"><div>{logoUrl && <img src={logoUrl} alt={`${businessName} logo`} className="mb-3 max-h-16 max-w-48 object-contain" />}<p className="font-semibold">{businessName}</p></div><div><h2 className="text-2xl font-semibold">Freight Quotation</h2><p className="text-sm text-muted-foreground">{fields.origin && fields.destination ? `${fields.origin} → ${fields.destination}` : "Shipment rates and services"}</p></div></header>
-      {Object.entries({"Prepared for": ["companyName","email"], "Shipment & routing": ["origin","destination","transportMode","cargoType","weight","dimensions","incoterm","cargoReadyDate"], "Service & validity": ["transitTime","validUntil"]}).map(([heading,keys])=><section key={heading} className="mb-7"><h3 className="mb-3 text-sm font-semibold">{heading}</h3><div className="grid gap-x-5 gap-y-4 rounded-xl bg-muted/25 p-4 sm:grid-cols-2">{keys.map(key=><label key={key} className="text-sm"><span className="text-xs text-muted-foreground">{labels[key]}</span>{preview ? <p className="py-2">{fields[key] || "Not provided"}</p> : <input type={key === "validUntil" || key === "cargoReadyDate" ? "date" : "text"} className="mt-1 block min-h-10 w-full rounded-lg border-0 bg-background/80 px-3 py-2 outline-none transition-shadow focus:ring-2 focus:ring-zinc-300 dark:focus:ring-zinc-600" placeholder="Not supplied" value={fields[key] || ""} onChange={e=>{setFields({...fields,[key]:e.target.value});setSaved(false)}} />}</label>)}</div></section>)}
-      <h3 className="mb-3 text-sm font-semibold">Freight & charges</h3><div className="overflow-x-auto"><table className="w-full min-w-[460px] text-sm"><thead className="bg-muted/40 text-left text-xs text-muted-foreground"><tr><th className="p-2">Charge description</th><th className="p-2">Quantity</th><th className="p-2">Unit rate</th><th className="p-2 text-right">Amount</th><th /></tr></thead><tbody>{charges.map((line,i)=><tr key={i} className="border-b border-border/30"><td className="p-2">{preview ? line.description : <input aria-label={`Charge ${i+1}`} className="w-full bg-transparent py-2" value={line.description} onChange={e=>{setCharges(charges.map((v,n)=>n===i?{...v,description:e.target.value}:v));setSaved(false)}} />}</td>{(["quantity","rate"] as const).map(key=><td key={key} className="p-2">{preview ? line[key] : <input aria-label={`${key} for ${line.description}`} type="number" min="0" step="0.01" className="w-24 bg-transparent py-2" value={line[key]} onChange={e=>{setCharges(charges.map((v,n)=>n===i?{...v,[key]:Math.max(0,Number(e.target.value))}:v));setSaved(false)}} />}</td>)}<td className="p-2 text-right tabular-nums">{(line.quantity*line.rate).toFixed(2)}</td><td>{!preview && <Button aria-label={`Remove ${line.description}`} onClick={()=>{setCharges(charges.filter((_,n)=>n!==i));setSaved(false)}} className="p-2 text-muted-foreground">×</Button>}</td></tr>)}</tbody></table></div>
-      {!preview && <Button onClick={()=>{setCharges([...charges,{description:"",quantity:1,rate:0}]);setSaved(false)}} className="mt-3 text-sm font-medium text-foreground">+ Add charge</Button>}
-      <p className="my-6 rounded-xl bg-muted/50 px-4 py-4 text-right text-xl font-semibold tracking-tight">Total ZAR {total.toFixed(2)}</p>
-      <label className="block text-sm font-semibold">Terms, exclusions & payment conditions{preview ? <p className="mt-2 whitespace-pre-wrap font-normal">{fields.terms || "Not provided"}</p> : <textarea rows={4} value={fields.terms || ""} onChange={e=>{setFields({...fields,terms:e.target.value});setSaved(false)}} placeholder="State rate validity, included services, exclusions and payment terms." className="mt-2 w-full rounded-xl border-0 bg-muted/40 p-4 text-sm font-normal outline-none focus:ring-2 focus:ring-zinc-300" />}</label>
+    <article className="mx-auto max-w-4xl rounded-sm border border-border/60 bg-card p-4 shadow-md sm:p-9">
+      <header className="mb-8 flex flex-wrap items-start justify-between gap-5 pb-2"><address className="min-w-0 space-y-2 not-italic">
+          <div className="flex items-center gap-3">
+            {logoUrl && <img src={logoUrl} alt="" className="max-h-14 max-w-28 shrink-0 object-contain" />}
+            <p className="break-words font-semibold">{business?.name || businessName}</p>
+          </div>
+          <div className="space-y-1 break-words text-sm text-muted-foreground">
+            {business?.location && <p>{business.location}</p>}
+            {business?.phone && <p><a className="hover:underline" href={`tel:${business.phone.replace(/[^+\d]/g, "")}`}>{business.phone}</a></p>}
+            {business?.support_email && <p><a className="hover:underline" href={`mailto:${business.support_email}`}>{business.support_email}</a></p>}
+          </div>
+        </address><div><h2 className="text-2xl font-semibold">Freight Quotation</h2><p className="text-sm text-muted-foreground">{fields.origin && fields.destination ? `${fields.origin} → ${fields.destination}` : "Shipment rates and services"}</p></div></header>
+      {Object.entries({"Prepared for": ["companyName","email"], "Shipment & routing": ["origin","destination","transportMode","cargoType"], "Commercial details": ["validUntil","incoterm"]}).map(([heading,keys])=><section key={heading} className="mb-7"><h3 className="mb-3 text-sm font-semibold">{heading}</h3><table className="w-full table-fixed text-sm"><tbody>{keys.map(key=><tr key={key} className="border-b border-border/50"><th scope="row" className="w-2/5 py-2 pr-3 text-left text-xs font-medium text-muted-foreground"><label htmlFor={`quote-field-${key}`}>{labels[key]}</label></th><td className="py-1">{preview ? <p className="py-2">{fields[key] || "Not provided"}</p> : options[key] ? <select id={`quote-field-${key}`} className="block min-h-10 w-full bg-transparent px-2 focus-visible:outline focus-visible:outline-1" value={fields[key] || ""} onChange={e=>{setFields({...fields,[key]:e.target.value});setSaved(false)}}><option value="">Select {key === "transportMode" ? "mode" : "Incoterm"}</option>{fields[key] && !options[key].includes(fields[key]) && <option>{fields[key]}</option>}{options[key].map(option=><option key={option} value={option}>{({AIR:"Air freight",SEA:"Sea freight",ROAD:"Road freight"} as Record<string,string>)[option] || option}</option>)}</select> : <input id={`quote-field-${key}`} type={key === "validUntil" || key === "cargoReadyDate" ? "date" : "text"} className="block min-h-10 w-full bg-transparent px-2 py-1 focus-visible:outline focus-visible:outline-1" placeholder="Not supplied" value={fields[key] || ""} onChange={e=>{setFields({...fields,[key]:e.target.value});setSaved(false)}} />}</td></tr>)}</tbody></table></section>)}
+      <h3 className="mb-3 text-sm font-semibold">Freight & charges</h3><div className="overflow-x-auto"><table className="w-full min-w-[460px] border-collapse border border-border text-sm [&_td]:border [&_td]:border-border [&_th]:border [&_th]:border-border"><thead className="bg-muted text-left text-xs font-semibold text-foreground"><tr><th className="p-2">Charge description</th><th className="p-2 text-right">Quantity</th><th className="p-2 text-right">Unit rate (ZAR)</th><th className="p-2 text-right">Amount</th><th /></tr></thead><tbody>{charges.map((line,i)=><tr key={i} className="border-b border-border/50 even:bg-muted/25"><td className="p-2">{preview ? line.description : <input aria-label={`Charge ${i+1}`} className="w-full bg-transparent py-2" value={line.description} onChange={e=>{setCharges(charges.map((v,n)=>n===i?{...v,description:e.target.value}:v));setSaved(false)}} />}</td>{(["quantity","rate"] as const).map(key=><td key={key} className="p-2 text-right tabular-nums">{preview ? line[key] : <input aria-label={`${key} for ${line.description}`} type="number" min="0" step="0.01" className="w-full min-w-14 bg-transparent px-2 py-2 text-right tabular-nums focus-visible:outline focus-visible:outline-1" value={line[key]} onChange={e=>{setCharges(charges.map((v,n)=>n===i?{...v,[key]:Math.max(0,Number(e.target.value))}:v));setSaved(false)}} />}</td>)}<td className="p-2 text-right tabular-nums">{money(line.quantity * line.rate)}</td><td>{!preview && <Button aria-label={`Remove ${line.description}`} onClick={()=>{setCharges(charges.filter((_,n)=>n!==i));setSaved(false)}} className="p-2 text-muted-foreground">×</Button>}</td></tr>)}{!preview && <tr className="border-b border-border/50"><td colSpan={5} className="px-2 py-1"><Button type="button" variant="ghost" size="sm" onClick={()=>{setCharges([...charges,{description:"",quantity:1,rate:0}]);setSaved(false)}}>+ Add charge</Button></td></tr>}</tbody><tfoot className="border-t-2 border-border bg-muted"><tr><th scope="row" colSpan={3} className="px-3 py-4 text-right">Total (ZAR)</th><td className="whitespace-nowrap px-2 py-4 text-right font-bold tabular-nums">{money(total)}</td><td /></tr></tfoot></table></div>
+      <label className="block text-sm font-semibold">Terms, exclusions & payment conditions{preview ? <p className="mt-2 whitespace-pre-wrap font-normal">{fields.terms || "Not provided"}</p> : <textarea rows={4} value={fields.terms || ""} onChange={e=>{setFields({...fields,terms:e.target.value});setSaved(false)}} placeholder="State rate validity, included services, exclusions and payment terms." className="mt-2 w-full border-b border-border bg-transparent py-2 text-sm font-normal outline-none focus:ring-2 focus:ring-zinc-300" />}</label>
     </article>
 
     <div className="sticky bottom-3 flex flex-wrap items-center justify-end gap-2 rounded-2xl bg-background/95 p-3 shadow-sm backdrop-blur"><Button variant="outline" disabled={saving || loading} onClick={save}>{saving ? "Saving…" : "Save draft"}</Button><Button onClick={()=>setPreview(!preview)}>{preview ? "Edit quotation" : "Review & send"}</Button>{preview && <Button disabled aria-describedby="delivery-status">Send quotation</Button>}</div>

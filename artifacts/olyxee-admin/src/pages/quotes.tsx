@@ -196,6 +196,20 @@ export default function QuotesPage() {
           {notice}
         </Button>
       )}
+      {quotes.isSuccess && requests.isSuccess && !quotes.data.data.length && !requests.data.data.length ? (
+        <section className="rounded-2xl bg-card px-5 py-12 text-center sm:py-16">
+          <h2 className="text-lg font-semibold">No quotations yet</h2>
+          <p className="mx-auto mt-2 max-w-sm text-sm text-muted-foreground">
+            Connect the quote request form on your existing website to receive freight enquiries here. Open Integrations to see the setup status.
+          </p>
+          <Button size="sm" className="mt-5" onClick={() => setOpen(true)}>View integrations</Button>
+          <p className="mt-5 text-sm text-muted-foreground">
+            Need help connecting your website? Email <a className="underline underline-offset-2" href="mailto:info@olyxee.com">info@olyxee.com</a>
+            {" or "}<a className="underline underline-offset-2" href="tel:+27712233272">call +27 71 223 3272</a>
+            {" or message us on "}<a className="underline underline-offset-2" href="https://wa.me/27712233272" target="_blank" rel="noopener noreferrer">WhatsApp</a>.
+          </p>
+        </section>
+      ) : (
       <div className="min-w-0 overflow-x-auto rounded-xl bg-card">
         {requests.data?.data.filter(r=>!quotes.data?.data.some(q=>q.requestId===r.id)).map(r=><div key={r.id} className="flex items-center justify-between gap-3 p-4"><div><p className="font-medium">{r.subject || "Freight enquiry"}</p><p className="text-xs text-muted-foreground">Received RFQ · {r.source === "manual" ? "Entered by operator" : r.source}</p></div><Button onClick={()=>{setActiveRfq(r);setRfqCustomer(null)}}>Review RFQ</Button></div>)}
         <table className="w-full text-sm">
@@ -252,6 +266,7 @@ export default function QuotesPage() {
           </tbody>
         </table>
       </div>
+      )}
 
     </div>
   );

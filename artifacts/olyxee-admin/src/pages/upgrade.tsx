@@ -53,9 +53,9 @@ function formatPrice(price: number): string {
 
 const TIERS: PlanId[] = ["free", "business"];
 
-const STARTER_CORE = ["Customers, RFQs and quotation drafts", "Air and sea shipments with public tracking", "Customer notifications", "Invoicing and manual payment confirmation", "Job profitability and reporting"];
+const STARTER_CORE = ["Customers, RFQs and quotation drafts", "Air and sea shipments with public tracking", "Customer notifications", "Invoice generation", "Job profitability and reporting"];
 
-const SCALE_CORE = ["Card and EFT payment links with direct settlement", "Automatic reconciliation and payment alerts", "Deposits, balances and transaction history", "Team invitations with role-based access"];
+const SCALE_CORE = ["Card and EFT payment links with direct settlement", "Automatic reconciliation and payment alerts", "Deposits, balances and transaction history", "Invite teammates and control access"];
 
 // Short, plain-language descriptions for this page (the catalog taglines are
 // longer marketing copy used elsewhere).
@@ -70,7 +70,7 @@ const ICON_RULES: [RegExp, LucideIcon][] = [
   [/card and eft/i, CreditCard],
   [/automatic reconciliation/i, ReceiptText],
   [/deposits, balances/i, Wallet],
-  [/team invitations/i, ShieldCheck],
+  [/invite teammates/i, ShieldCheck],
   [/customer management|customer and order/i, Users],
   [/quotes? and jobs|order management/i, Package],
   [/quot/i, FileText],
@@ -228,6 +228,7 @@ export default function UpgradePage() {
 
   const [pendingPlan, setPendingPlan] = useState<PlanId | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [yearly, setYearly] = useState(false);
 
   // Rollout period: joining Scale before the billing start date is a plain,
   // non-charging plan selection - no checkout, no payment.
@@ -295,7 +296,6 @@ export default function UpgradePage() {
         </Button>
         <header className="text-center">
         <h1 className="text-2xl font-bold tracking-tight">Choose how you run freight</h1>
-        <p className="mx-auto mt-2 max-w-xl text-sm text-muted-foreground">Starter includes manual payment confirmation. Business adds online collection and reconciliation as those integrations become available.</p>
       </header>
 
       {errorMsg && (
@@ -304,7 +304,11 @@ export default function UpgradePage() {
         </Card>
       )}
 
-      <div className="grid gap-4 md:grid-cols-2">
+      <div role="group" aria-label="Billing period" className="mx-auto flex w-fit gap-1 rounded-xl bg-muted p-1">
+        <Button size="sm" variant={yearly ? "ghost" : "outline"} aria-pressed={!yearly} onClick={() => setYearly(false)}>Monthly</Button>
+        <Button size="sm" variant={yearly ? "outline" : "ghost"} aria-pressed={yearly} onClick={() => setYearly(true)}>Yearly · Save 10%</Button>
+      </div>
+      <div className="mx-auto grid max-w-3xl gap-5 sm:grid-cols-2">
         {TIERS.map((id) => {
           const p = plans[id];
           const isCurrent = currentTier === id;
@@ -312,7 +316,7 @@ export default function UpgradePage() {
             <Card
               key={id}
               data-testid={`plan-${id}`}
-              className={`relative flex flex-col rounded-3xl bg-white p-6 shadow-sm ${id === "business" ? "border-neutral-900 ring-1 ring-neutral-900" : "border-neutral-200"}`}
+              className={`relative flex min-h-[28rem] flex-col rounded-3xl bg-card p-6 shadow-sm sm:p-8 ${id === "business" ? "ring-1 ring-border" : ""}`}
             >
               <div>
                 <div className="flex items-center justify-between gap-2">
@@ -321,15 +325,14 @@ export default function UpgradePage() {
                     <span className="rounded-full bg-neutral-950 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-white">Recommended</span>
                   )}
                 </div>
-                <p className="mt-3 min-h-12 text-lg font-semibold leading-snug">{PLAN_BLURB[id]}</p>
               </div>
               <div className="mt-5 border-b border-border pb-5">
                 <div className="flex items-baseline gap-1">
                   <span className="text-4xl font-bold tracking-tight">
-                    {formatPrice(p.price)}
+                    {formatPrice(yearly ? Math.round(p.price * 12 * 90) / 100 : p.price)}
                   </span>
                   {p.price > 0 && (
-                    <span className="text-sm text-muted-foreground">/month</span>
+                    <span className="text-sm text-muted-foreground">{yearly ? "/year" : "/month"}</span>
                   )}
                 </div>
                 {id === "business" && (
@@ -345,14 +348,15 @@ export default function UpgradePage() {
                   <li key={feature} className="flex items-center gap-3 text-sm">
                     <FeatureIcon label={feature} muted={id === "business"} />
                     <span>{feature}</span>
-                    {(id === "business") && <ComingSoonBadge />}
                   </li>
                 ))}
               </ul>
               <p className="mt-5 text-xs leading-relaxed text-muted-foreground">{id === "business" ? "Payment processing fees are separate." : null}</p>
 
               <div className="mt-7 flex-1" />
-              {checkoutEnabled && (id === "free" || scaleBillingLive) ? (
+              {yearly ? (
+                <Button className="w-full rounded-xl" variant="outline" disabled>Yearly checkout unavailable</Button>
+              ) : checkoutEnabled && (id === "free" || scaleBillingLive) ? (
                 // Paystack checkout. handleChoose redirects to Paystack; the
                 // server re-validates plan, billing date and amount.
                 hasActiveSubscription(id) ? (
@@ -371,7 +375,7 @@ export default function UpgradePage() {
                       "Redirecting to checkout…"
                     ) : (
                       <>
-                        {id === "business" ? "Upgrade" : "Subscribe"} <ArrowRight className="ml-2 h-4 w-4" />
+                        {id === "business" ? "Choose Business" : "Choose Starter"} <ArrowRight className="h-4 w-4" />
                       </>
                     )}
                   </Button>
@@ -384,8 +388,8 @@ export default function UpgradePage() {
                 // Scale isn't available to join yet - show a blurred "Upgrade"
                 // so it reads as the next step, but clearly not active.
                 <>
-                  <Button className="w-full select-none bg-neutral-950 text-white opacity-70 blur-[1.5px] pointer-events-none" variant="default" disabled tabIndex={-1} aria-hidden data-testid={`button-choose-${id}`}>
-                    Upgrade <ArrowRight className="ml-2 h-4 w-4" />
+                  <Button className="w-full rounded-xl" variant="outline" disabled data-testid={`button-choose-${id}`}>
+                    Business checkout unavailable
                   </Button>
                   <p className="mt-2 text-center text-xs text-muted-foreground">Available from {SCALE_BILLING_START_LABEL}</p>
                 </>

@@ -63,8 +63,8 @@ export const plans: Record<PlanId, PlanConfig> = {
     smsLimit: null,
     advancedCustomization: false,
     removeOlyxeeBranding: false,
-    tagline: "Freight operations with manual payment confirmation.",
-    features: ["Customer management", "RFQ and quotation preparation", "Manual payment confirmation", "Air and sea shipment management", "Public shipment tracking", "Customer notifications (provider setup required)", "Job costing and profitability", "Dashboard and financial reporting"],
+    tagline: "Manage your freight forwarding operations from quotation to delivery.",
+    features: ["Customer management", "RFQ and quotation preparation", "Invoice generation", "Air and sea shipment management", "Public shipment tracking", "Customer notifications (provider setup required)", "Job costing and profitability", "Dashboard and financial reporting"],
     comingSoon: ["Intelligent duplicate detection", "RFQ email ingestion", "Quotation delivery and interactive customer responses", "Automatic shipment creation on acceptance", "Automatic invoice generation and delivery"],
   },
 
@@ -100,7 +100,7 @@ export const plans: Record<PlanId, PlanConfig> = {
     availableFrom: "2026-09-30",
     tagline: "Freight operations with automated payment collection and reconciliation.",
     features: ["Everything in Starter", "Payment processing fees charged separately"],
-    comingSoon: ["Secure online invoice payment links", "Paystack Hosted Checkout", "Settlement to your verified business bank account", "Automatic payment verification and reconciliation", "Payment confirmation notifications", "Online transaction history", "Deposit and outstanding balance collection", "Team invitations with access limited by role"],
+    comingSoon: ["Secure online invoice payment links", "Paystack Hosted Checkout", "Settlement to your verified business bank account", "Automatic payment verification and reconciliation", "Payment confirmation notifications", "Online transaction history", "Deposit and outstanding balance collection", "Invite teammates and control access"],
   },
 } satisfies Record<PlanId, PlanConfig>;
 
