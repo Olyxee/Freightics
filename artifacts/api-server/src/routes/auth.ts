@@ -1,5 +1,7 @@
 import crypto from "node:crypto";
 import { Router } from "express";
+import { workspaceEmailConnectionsTable } from "@workspace/db";
+import { newRfqInbox } from "../lib/rfq-email";
 import { z } from "zod";
 import bcrypt from "bcryptjs";
 import { and, eq, gt, isNull, sql } from "drizzle-orm";
@@ -234,6 +236,7 @@ router.post("/auth/signup", async (req, res) => {
             passwordHash,
             role: "owner",
           });
+          await tx.insert(workspaceEmailConnectionsTable).values(newRfqInbox(businessId));
         }),
     );
     if (trackingPrefix !== companyAcronym(businessName)) {

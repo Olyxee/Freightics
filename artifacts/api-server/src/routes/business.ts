@@ -450,6 +450,17 @@ router.delete("/business", requireAuth, requireMinimumRole("owner"), async (req,
         .delete(billingEventsTable)
         .where(eq(billingEventsTable.businessId, businessId));
 
+      const quoteIds = (await tx.select({ id: quotesTable.id }).from(quotesTable).where(eq(quotesTable.businessId, businessId))).map(row => row.id);
+      if (quoteIds.length) {
+        await tx.delete(quoteLineItemsTable).where(inArray(quoteLineItemsTable.quoteId, quoteIds));
+        await tx.delete(quoteRevisionsTable).where(inArray(quoteRevisionsTable.quoteId, quoteIds));
+      }
+      await tx.delete(quoteEventsTable).where(eq(quoteEventsTable.businessId, businessId));
+      await tx.delete(quotesTable).where(eq(quotesTable.businessId, businessId));
+      await tx.delete(quoteRequestsTable).where(eq(quoteRequestsTable.businessId, businessId));
+      await tx.delete(inboundEmailMessagesTable).where(eq(inboundEmailMessagesTable.businessId, businessId));
+      await tx.delete(workspaceEmailConnectionsTable).where(eq(workspaceEmailConnectionsTable.businessId, businessId));
+
       // orders and invoices reference each other in a cycle in the production
       // schema: orders.invoice_id -> invoices.id AND invoices.order_id ->
       // orders.id, neither DEFERRABLE. No delete order can satisfy both, so
@@ -479,3 +490,4 @@ router.delete("/business", requireAuth, requireMinimumRole("owner"), async (req,
 });
 
 export default router;
+import { workspaceEmailConnectionsTable, inboundEmailMessagesTable, quoteRequestsTable, quotesTable, quoteEventsTable, quoteLineItemsTable, quoteRevisionsTable } from "@workspace/db";

@@ -13,6 +13,7 @@ import callCentreRouter from "./call-centre";
 import invoicesRouter from "./invoices";
 import financeRouter from "./finance";
 import quotesRouter from "./quotes";
+import rfqEmailRouter from "./rfq-email";
 
 const router: IRouter = Router();
 
@@ -31,6 +32,7 @@ router.use(v1Router);
 router.use(callCentreRouter);
 router.use(invoicesRouter);
 router.use(financeRouter);
+router.use(rfqEmailRouter);
 router.use(quotesRouter);
 
 export default router;

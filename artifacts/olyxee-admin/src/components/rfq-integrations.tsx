@@ -1,4 +1,7 @@
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { apiFetch } from "@/lib/api";
+import { useAuth } from "@/contexts/auth-context";
 import { useTheme } from "@/contexts/theme-context";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Globe, Mail, Copy, Check } from "lucide-react";
@@ -6,6 +9,12 @@ import { Globe, Mail, Copy, Check } from "lucide-react";
 const example = JSON.stringify({ source: "website", subject: "Freight enquiry", extractedData: { companyName: "Example Trading", name: "Contact name", email: "contact@example.com", phone: "", origin: "Shanghai", destination: "Durban", transportMode: "SEA", cargoType: "General cargo", weight: "1200 kg", dimensions: "", cargoReadyDate: "", incoterm: "" }, missingInformation: ["dimensions", "cargoReadyDate", "incoterm"] }, null, 2);
 export function RfqIntegrations({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { logoUrl } = useTheme();
+  const { user } = useAuth();
+  const inbox = useQuery({
+    queryKey: ["rfq-inbox", user?.businessId],
+    queryFn: () => apiFetch<{ address: string | null }>("/api/quotes/inbox"),
+    enabled: open && !!user?.businessId,
+  });
   const [copyStatus, setCopyStatus] = useState("");
 
   async function copyExample() {
@@ -43,10 +52,14 @@ export function RfqIntegrations({ open, onClose }: { open: boolean; onClose: () 
           </section>
           <div className="flex items-center gap-3 px-4 py-2 text-sm">
             <Mail className="h-4 w-4" />
-            <span className="flex-1">Amazon SES email delivery</span>
-            <span className="text-xs text-muted-foreground">Setup pending</span>
+            <span className="flex-1">Quotation inbox</span>
           </div>
-          <p className="px-4 text-xs text-muted-foreground">Coming soon · Shopify · WooCommerce · WhatsApp · Inbound email</p>
+          <div className="space-y-2 px-4 text-sm">
+            {inbox.data?.address ? <>
+              <p className="select-all break-all font-medium">{inbox.data.address}</p>
+              <p className="text-muted-foreground">Once inbound email is activated, set a forwarding rule in your existing mailbox for freight enquiries. Forward a test enquiry and check Quotations.</p>
+            </> : <p className="text-muted-foreground">{inbox.isPending ? "Loading inbox…" : "Inbox address unavailable."}</p>}
+          </div>
         </div>
       </DialogContent>
     </Dialog>
