@@ -5,6 +5,8 @@ import { z } from "zod";
 import { db, quoteEventsTable, quoteLineItemsTable, quoteRequestsTable, quoteRevisionsTable, quotesTable, customersTable } from "@workspace/db";
 import { requireAuth, requireMinimumRole } from "../lib/auth";
 import { generateId } from "../lib/id";
+import { businessesTable } from "@workspace/db";
+import { sendQuotationEmail } from "../lib/email";
 import { auditLogsTable } from "@workspace/db";
 
 const router = Router();
@@ -157,15 +159,49 @@ router.post("/quotes/:id/archive", requireAuth, requireMinimumRole("admin"), asy
 });
 
 router.post("/quotes/:id/send", requireAuth, requireMinimumRole("admin"), async (req, res) => {
-  res.status(503).json({ error: "Quotation delivery is not configured. The quotation has not been issued." });
-  return;
+  const businessId = (req as any).businessId as string;
+  const result = await db.transaction(async tx => {
+    const [quote] = await tx.select().from(quotesTable)
+      .where(and(eq(quotesTable.id, String(req.params.id)), eq(quotesTable.businessId, businessId))).for("update");
+    if (!quote) return { status: 404, error: "Quotation not found" };
+    if (quote.status === "sent") return { status: 200 };
+    if (!["draft", "changes_requested"].includes(quote.status)) return { status: 409, error: "This quotation cannot be sent" };
+    const customer = await tx.query.customersTable.findFirst({ where: and(eq(customersTable.id, quote.customerId), eq(customersTable.businessId, businessId)) });
+    const business = await tx.query.businessesTable.findFirst({ where: eq(businessesTable.id, businessId) });
+    if (!customer?.email || !business) return { status: 422, error: "A client email and workspace are required" };
+    const items = await tx.select().from(quoteLineItemsTable).where(eq(quoteLineItemsTable.quoteId, quote.id));
+    if (!items.length || Number(quote.total) <= 0) return { status: 422, error: "Add priced charges before sending" };
+    const token = crypto.randomBytes(32).toString("base64url");
+    const origin = new URL(process.env.PUBLIC_APP_URL || "https://freightics.olyxee.com").origin;
+    const link = `${origin}/quotation/${quote.id}/${token}`;
+    const expiresAt = new Date(Math.min(Date.now() + 7 * 86400000, quote.validUntil?.getTime() ?? Infinity));
+    if (expiresAt <= new Date()) return { status: 422, error: "Update the quotation validity before sending" };
+    const subject = `Freight quotation ${quote.reference}`;
+    const text = [business.name, subject, `Prepared for ${customer.fullName}`, "",
+      ...items.map(item => `${item.description} — ${item.quantity} × ${quote.currency} ${item.unitPrice} = ${item.amount}`),
+      "", `Total: ${quote.currency} ${quote.total}`,
+      quote.validUntil ? `Valid until: ${quote.validUntil.toISOString().slice(0, 10)}` : "",
+      quote.terms ?? "", "View, accept or decline your quotation online:", link, business.supportEmail ?? ""].filter(Boolean).join("\n");
+    const escapeHtml = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    const html = `<p>Hello ${escapeHtml(customer.fullName)},</p><p>${escapeHtml(business.name)} prepared freight quotation ${escapeHtml(quote.reference)} for you.</p><p><a href="${escapeHtml(link)}">View your quotation</a></p><p>You can review the charges and accept or decline online.</p>`;
+    const delivery = await sendQuotationEmail({ businessId, businessName: business.name,
+      replyToEmail: business.supportEmail, recipient: customer.email, subject, text, html });
+    if (!delivery.success) return { status: 502, error: "Quotation email could not be sent. Check the email provider configuration." };
+    await tx.update(quotesTable).set({ status: "sent", updatedAt: new Date(),
+      acceptanceTokenHash: crypto.createHash("sha256").update(token).digest("hex"),
+      acceptanceTokenExpiresAt: expiresAt }).where(eq(quotesTable.id, quote.id));
+    await tx.insert(quoteEventsTable).values({ id: generateId(), quoteId: quote.id, businessId, type: "sent", actorId: (req as any).userId, metadata: { messageId: delivery.messageId } });
+    return { status: 200 };
+  });
+  res.status(result.status).json(result.error ? { error: result.error } : { status: "sent" });
 });
 
 router.get("/public/quotes/:id/:token", async (req, res) => {
   const hash = crypto.createHash("sha256").update(String(req.params.token)).digest("hex");
   const quote = await db.query.quotesTable.findFirst({ where: and(eq(quotesTable.id, String(req.params.id)), eq(quotesTable.acceptanceTokenHash, hash)) });
   if (!quote || !quote.acceptanceTokenExpiresAt || quote.acceptanceTokenExpiresAt < new Date()) { res.status(404).json({ error: "Quote link expired or invalid" }); return; }
-  res.json({ id: quote.id, reference: quote.reference, status: quote.status, total: quote.total, currency: quote.currency, validUntil: quote.validUntil, terms: quote.terms });
+  const items = await db.select({ description: quoteLineItemsTable.description, quantity: quoteLineItemsTable.quantity, unitPrice: quoteLineItemsTable.unitPrice, amount: quoteLineItemsTable.amount }).from(quoteLineItemsTable).where(eq(quoteLineItemsTable.quoteId, quote.id));
+  res.set("Cache-Control", "no-store").json({ id: quote.id, reference: quote.reference, status: quote.status, total: quote.total, currency: quote.currency, validUntil: quote.validUntil, terms: quote.terms, items });
 });
 
 router.post("/public/quotes/:id/:token/decision", async (req, res) => {

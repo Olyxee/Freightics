@@ -57,6 +57,14 @@ const norm = (v: unknown) =>
   String(v ?? "")
     .toLowerCase()
     .replace(/[^a-z0-9]/g, "");
+
+const quotationFilters = [
+  { value: "all", label: "All" },
+  { value: "open", label: "Open" },
+  { value: "closed", label: "Closed" },
+] as const;
+const closedStatuses = new Set(["accepted", "rejected", "expired", "converted", "archived"]);
+
 export default function QuotesPage() {
   const { user } = useAuth();
   const { data: business } = useBusiness(user?.businessId);
@@ -81,6 +89,15 @@ export default function QuotesPage() {
     queryFn: () => apiFetch<{ data: Request[] }>("/api/quotes/requests"),
   });
   const [open, setOpen] = useState(false);
+  const [filter, setFilter] = useState<(typeof quotationFilters)[number]["value"]>("all");
+  const allQuotes = quotes.data?.data ?? [];
+  const linkedRequests = new Set(allQuotes.map(quote => quote.requestId));
+  const visibleRequests = filter === "closed" || !quotes.isSuccess
+    ? []
+    : (requests.data?.data ?? []).filter(request => !linkedRequests.has(request.id));
+  const visibleQuotes = allQuotes.filter(quote =>
+    filter === "all" || (filter === "closed") === closedStatuses.has(quote.status),
+  );
   const [selected, setSelected] = useState<Quote | null>(null);
   const [startEditing, setStartEditing] = useState(false);
   const [notice, setNotice] = useState("");
@@ -210,8 +227,26 @@ export default function QuotesPage() {
           </p>
         </section>
       ) : (
+      <div className="space-y-2">
+      <div role="group" aria-label="Quotation status" className="flex w-fit flex-wrap gap-1 rounded-lg bg-muted p-1">
+        {quotationFilters.map(option => (
+          <Button key={option.value} type="button" size="sm" variant="ghost"
+            aria-pressed={filter === option.value} onClick={() => setFilter(option.value)}
+            className="h-8 rounded-md px-3 aria-pressed:bg-background aria-pressed:shadow-sm">
+            {option.label}
+          </Button>
+        ))}
+      </div>
       <div className="min-w-0 overflow-x-auto rounded-xl bg-card">
-        {requests.data?.data.filter(r=>!quotes.data?.data.some(q=>q.requestId===r.id)).map(r=><div key={r.id} className="flex items-center justify-between gap-3 p-4"><div><p className="font-medium">{r.subject || "Freight enquiry"}</p><p className="text-xs text-muted-foreground">Received RFQ · {r.source === "manual" ? "Entered by operator" : r.source}</p></div><Button onClick={()=>{setActiveRfq(r);setRfqCustomer(null)}}>Review RFQ</Button></div>)}
+        {visibleRequests.map(r=><div key={r.id} className="flex items-center justify-between gap-3 p-4"><div><p className="font-medium">{r.subject || "Freight enquiry"}</p><p className="text-xs text-muted-foreground">Received RFQ · {r.source === "manual" ? "Entered by operator" : r.source}</p></div><Button onClick={()=>{setActiveRfq(r);setRfqCustomer(null)}}>Review RFQ</Button></div>)}
+        {quotes.isError || (filter !== "closed" && requests.isError) ? (
+          <p role="alert" className="p-4 text-sm text-muted-foreground">Some quotation activity could not be loaded.</p>
+        ) : quotes.isSuccess && (filter === "closed" || requests.isSuccess) && !visibleQuotes.length && !visibleRequests.length ? (
+          <p role="status" className="p-6 text-center text-sm text-muted-foreground">
+            {filter === "closed" ? "No closed quotations." : "No open RFQs or quotations."}
+          </p>
+        ) : null}
+        {(quotes.isLoading || visibleQuotes.length > 0) && (
         <table className="w-full text-sm">
           <thead className="border-b bg-muted/30 text-left">
             <tr>
@@ -225,7 +260,7 @@ export default function QuotesPage() {
           </thead>
           <tbody>
             {(quotes.isLoading || customers.isLoading) && Array.from({length:5},(_,i)=><tr key={`loading-${i}`} aria-hidden="true">{[0,1,2,3,4,5].map(j=><td key={j} className="p-3"><Skeleton className={j===5 ? "h-8 w-8" : "h-5 w-full max-w-40"}/></td>)}</tr>)}
-            {!customers.isLoading && quotes.data?.data.map((q) => (
+            {!customers.isLoading && visibleQuotes.map((q) => (
               <tr
                 key={q.id}
                 onClick={event => {
@@ -265,6 +300,8 @@ export default function QuotesPage() {
             ))}
           </tbody>
         </table>
+        )}
+      </div>
       </div>
       )}
 

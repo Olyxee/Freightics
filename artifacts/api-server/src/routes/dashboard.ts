@@ -143,6 +143,60 @@ router.get("/dashboard/summary", requireAuth, async (req, res) => {
       .sort((a, b) => b.profit - a.profit || b.revenue - a.revenue)
       .slice(0, 5);
     const now = new Date();
+    const activityStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
+    const activityLength = Math.round((Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - activityStart.getTime()) / 86400000) + 1;
+    const activity = Array.from({ length: activityLength }, (_, index) => {
+      const day = new Date(activityStart.getTime() + index * 86400000);
+      return { day: day.toISOString().slice(0, 10), revenue: 0, invoiced: 0, issued: 0, paid: 0, created: 0, delivered: 0 };
+    });
+    const activityByDay = new Map(activity.map(point => [point.day, point]));
+    function countActivity(date: Date | null, metric: "invoiced" | "issued" | "paid" | "created" | "delivered") {
+      if (!date) return;
+      const point = activityByDay.get(date.toISOString().slice(0, 10));
+      if (point) point[metric]++;
+    }
+    for (const invoice of invoices) {
+      countActivity(invoice.createdAt, "invoiced");
+      countActivity(invoice.sentAt, "issued");
+      if (invoice.status === "paid") {
+        const paidDate = invoice.paidAt ?? invoice.updatedAt;
+        countActivity(paidDate, "paid");
+        const point = activityByDay.get(paidDate.toISOString().slice(0, 10));
+        if (point) point.revenue += Number(invoice.total || 0);
+      }
+    }
+    for (const order of orders) {
+      countActivity(order.createdAt, "created");
+      countActivity(order.deliveredAt, "delivered");
+    }
+    const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    const previousStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
+    const previousEnd = Math.min(monthStart.getTime(), previousStart.getTime() + now.getTime() - monthStart.getTime());
+    const cargoPeriod = new Map<string, [number, number]>();
+    const clientPeriod = new Map<string, [number, number]>();
+    const cargoProfitPeriod = new Map<string, [number, number]>();
+    function addPeriod(map: Map<string, [number, number]>, key: string, date: Date, amount: number) {
+      const time = date.getTime();
+      const period = time >= monthStart.getTime() && time <= now.getTime() ? 0
+        : time >= previousStart.getTime() && time < previousEnd ? 1 : null;
+      if (period === null) return;
+      const totals = map.get(key) ?? [0, 0];
+      totals[period] += amount;
+      map.set(key, totals);
+    }
+    for (const order of orders) {
+      if (order.cargoType?.trim()) addPeriod(cargoPeriod, order.cargoType.trim(), order.createdAt, 1);
+    }
+    for (const invoice of paidInvoices) {
+      if (invoice.paidAt) addPeriod(clientPeriod, invoice.customerId, invoice.paidAt, Number(invoice.total || 0));
+      const cargo = ordersById.get(invoice.orderId)?.cargoType?.trim();
+      if (cargo && invoice.paidAt) {
+        addPeriod(cargoProfitPeriod, cargo, invoice.paidAt, Number(invoice.total || 0) - (costsByOrder.get(invoice.orderId) ?? 0));
+      }
+    }
+    function periodChange(totals?: [number, number]) {
+      return totals && totals[1] > 0 ? (totals[0] / totals[1] - 1) * 100 : null;
+    }
     const revenueByMonth = Array.from({ length: 6 }, (_, index) => {
       const date = new Date(now.getFullYear(), now.getMonth() - (5 - index), 1);
       const month = date.toLocaleString("en-ZA", { month: "short" });
@@ -166,6 +220,9 @@ router.get("/dashboard/summary", requireAuth, async (req, res) => {
       escalatedCallsToday: escalatedToday[0]?.count ?? 0,
       callsToday: callsToday[0]?.count ?? 0,
       unpaidInvoices: invoices.filter((i) => i.status === "sent" || i.status === "overdue").length,
+      totalInvoices: invoices.length,
+      paidInvoiceCount: paidInvoices.length,
+      activity,
       ordersAwaitingSupplierTracking: orders.filter((o) => !!o.transportMode && !o.supplierTrackingNumber).length,
       airOrders: orders.filter((o) => o.transportMode === "AIR").length,
       seaOrders: orders.filter((o) => o.transportMode === "SEA").length,
@@ -174,15 +231,19 @@ router.get("/dashboard/summary", requireAuth, async (req, res) => {
       delayedOrStuckShipments: stageBuckets.filter((b) => b === "delayed").length,
       paidRevenue,
       topProduct: topProduct ? { name: topProduct[0], orderCount: topProduct[1] } : null,
-      productBreakdown: rankedProducts.slice(0, 5).map(([name, orderCount]) => ({ name, orderCount })),
-      cargoProfitBreakdown,
+      productBreakdown: rankedProducts.slice(0, 5).map(([name, orderCount]) => ({ name, orderCount, change: periodChange(cargoPeriod.get(name)) })),
+      cargoProfitBreakdown: cargoProfitBreakdown.map(cargo => ({
+        ...cargo,
+        currentProfit: cargoProfitPeriod.get(cargo.name)?.[0] ?? 0,
+        previousProfit: cargoProfitPeriod.get(cargo.name)?.[1] ?? 0,
+      })),
       revenueByMonth,
       topClients: [...paidByCustomer.entries()]
         .sort((a, b) => b[1] - a[1])
         .slice(0, 5)
         .map(([id, amount]) => {
           const customer = customers.find(item => item.id === id);
-          return { id, name: customer?.companyName || customer?.fullName || "Unknown customer", amount };
+          return { id, name: customer?.companyName || customer?.fullName || "Unknown customer", amount, change: periodChange(clientPeriod.get(id)) };
         }),
       topRoute: topRoute ? { name: topRoute[0], orderCount: topRoute[1] } : null,
       topCustomer: topCustomerEntry ? {

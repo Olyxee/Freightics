@@ -18,13 +18,14 @@ export default function QuotationWorkspace({ initial, close, startEditing = fals
   }));
   const [preview, setPreview] = useState(Boolean(initial.quoteId) && !startEditing);
   const [saved, setSaved] = useState(false);
+  const [sent, setSent] = useState(false);
   const [charges, setCharges] = useState([{description:"Freight",quantity:1,rate:0},{description:"Origin handling",quantity:1,rate:0},{description:"Destination handling",quantity:1,rate:0}]);
   const [preparing, setPreparing] = useState(startEditing || Boolean(initial.quoteId));
   const [record, setRecord] = useState<{id:string;version:string;requestId:string;customerId:string}|null>(null);
   const [loading, setLoading] = useState(!!initial.quoteId);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  useEffect(()=>{if(!initial.quoteId)return;let cancelled=false;apiFetch<any>(`/api/quotes/${initial.quoteId}`).then(q=>{if(cancelled)return;setRecord(q);setCharges(q.items.map((item:any)=>({description:item.description,quantity:Number(item.quantity),rate:Number(item.unitPrice)})));setFields(previous=>({...previous,...q.shipmentDetails,terms:q.terms || "",validUntil:q.validUntil?.slice(0,10) || ""}));}).catch(e=>{if(!cancelled)setError(e.message)}).finally(()=>{if(!cancelled)setLoading(false)});return()=>{cancelled=true}},[initial.quoteId]);
+  useEffect(()=>{if(!initial.quoteId)return;let cancelled=false;apiFetch<any>(`/api/quotes/${initial.quoteId}`).then(q=>{if(cancelled)return;setRecord(q);setSaved(true);setSent(q.status === 'sent');setCharges(q.items.map((item:any)=>({description:item.description,quantity:Number(item.quantity),rate:Number(item.unitPrice)})));setFields(previous=>({...previous,...q.shipmentDetails,terms:q.terms || "",validUntil:q.validUntil?.slice(0,10) || ""}));}).catch(e=>{if(!cancelled)setError(e.message)}).finally(()=>{if(!cancelled)setLoading(false)});return()=>{cancelled=true}},[initial.quoteId]);
   const save = async()=>{
     setSaving(true);setError("");setSaved(false);
     try {
@@ -98,8 +99,21 @@ export default function QuotationWorkspace({ initial, close, startEditing = fals
       <label className="block text-sm font-semibold">Terms, exclusions & payment conditions{preview ? <p className="mt-2 whitespace-pre-wrap font-normal">{fields.terms || "Not provided"}</p> : <textarea rows={4} value={fields.terms || ""} onChange={e=>{setFields({...fields,terms:e.target.value});setSaved(false)}} placeholder="State rate validity, included services, exclusions and payment terms." className="mt-2 w-full border-b border-border bg-transparent py-2 text-sm font-normal outline-none focus:ring-2 focus:ring-zinc-300" />}</label>
     </article>
 
-    <div className="sticky bottom-3 flex flex-wrap items-center justify-end gap-2 rounded-2xl bg-background/95 p-3 shadow-sm backdrop-blur"><Button variant="outline" disabled={saving || loading} onClick={save}>{saving ? "Saving…" : "Save draft"}</Button><Button onClick={()=>setPreview(!preview)}>{preview ? "Edit quotation" : "Review & send"}</Button>{preview && <Button disabled aria-describedby="delivery-status">Send quotation</Button>}</div>
-    {preview && <p id="delivery-status" className="text-sm text-muted-foreground">Send quotation will use Amazon SES. Delivery setup is pending; no email has been sent.</p>}
+    <div className="sticky bottom-3 flex flex-wrap items-center justify-end gap-2 rounded-2xl bg-background/95 p-3 shadow-sm backdrop-blur"><Button variant="outline" disabled={saving || loading} onClick={save}>{saving ? "Saving…" : "Save draft"}</Button><Button onClick={()=>setPreview(!preview)}>{preview ? "Edit quotation" : "Review & send"}</Button>{preview && <Button disabled={!record || !saved || saving || sent} onClick={async () => {
+      if (!record) return;
+      setSaving(true);
+      setError("");
+      try {
+        await apiFetch(`/api/quotes/${record.id}/send`, { method: "POST" });
+        void queryClient.invalidateQueries({ queryKey: ["quotes"] });
+        setSent(true);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Could not send quotation");
+      } finally {
+        setSaving(false);
+      }
+    }}>{sent ? "Sent" : "Send quotation"}</Button>}</div>
+    {preview && !saved && <p className="text-sm text-muted-foreground">Save the draft before sending it to the client’s registered email address.</p>}
     {saved && <p role="status" className="text-sm">Quotation saved to your workspace.</p>}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
   </section>;

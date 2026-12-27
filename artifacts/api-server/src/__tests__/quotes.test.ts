@@ -23,8 +23,11 @@ describe("quotation write boundaries",()=>{
    const result=await request(app).post("/quotes").send({customerId:"foreign-customer",items:[{description:"Freight",quantity:1,unitPrice:100}]});
    expect(result.status).toBe(404);expect(mocks.transaction).not.toHaveBeenCalled();
  });
- it("does not claim delivery when delivery is unavailable",async()=>{
+ it("does not claim delivery for a missing quotation",async()=>{
+   mocks.transaction.mockImplementationOnce(run => run({
+     select: () => ({ from: () => ({ where: () => ({ for: async () => [] }) }) }),
+   }));
    const result=await request(app).post("/quotes/example/send");
-   expect(result.status).toBe(503);expect(result.body.communication).toBeUndefined();
+   expect(result.status).toBe(404);expect(result.body.status).toBeUndefined();
  });
 });

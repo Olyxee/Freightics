@@ -14,6 +14,7 @@ import LandingPage from "@/pages/landing";
 import ContactPage from "@/pages/contact";
 import LoginPage from "@/pages/login";
 import ResetPasswordPage from "@/pages/reset-password";
+import PublicQuotation from "@/pages/public-quotation";
 import TrackPage from "@/pages/track";
 import BusinessTypePage from "@/pages/business-type";
 import OnboardingPage from "@/pages/onboarding";
@@ -156,6 +157,7 @@ function AppRoutes() {
       <Route path="/contact" component={ContactPage} />
       <Route path="/login" component={() => <PublicOnly component={LoginPage} />} />
       <Route path="/reset-password" component={ResetPasswordPage} />
+      <Route path="/quotation/:id/:token" component={PublicQuotation} />
       <Route path="/track" component={TrackPage} />
       <Route path="/track/:trackingId" component={TrackPage} />
       <Route path="/signup"><Redirect to="/login" /></Route>

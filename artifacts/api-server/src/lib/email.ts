@@ -13,7 +13,7 @@ function getResend(): Resend | null {
   return resendClient;
 }
 
-type EmailType = "invoice" | "tracking_update" | "password_reset";
+type EmailType = "invoice" | "tracking_update" | "password_reset" | "quotation";
 type EmailContext = {
   businessId: string;
   businessName?: string | null;
@@ -94,6 +94,10 @@ async function sendEmail(request: SendEmailRequest): Promise<EmailResult> {
     }, "Resend email request failed");
     return { success: false, error: "Failed to send email" };
   }
+}
+
+export function sendQuotationEmail(request: Omit<SendEmailRequest, "emailType">) {
+  return sendEmail({ ...request, emailType: "quotation" });
 }
 
 export interface SendStatusEmailParams {

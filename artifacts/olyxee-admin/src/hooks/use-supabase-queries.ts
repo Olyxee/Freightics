@@ -723,16 +723,19 @@ export function useDashboardStats(businessId: string | null | undefined) {
           escalatedCallsToday: number;
           callsToday: number;
           unpaidInvoices: number;
+          paidInvoiceCount?: number;
+          totalInvoices?: number;
+          activity?: { day: string; revenue?: number; invoiced?: number; issued: number; paid: number; created: number; delivered: number }[];
           ordersAwaitingSupplierTracking: number;
           airOrders: number;
           seaOrders: number;
           delayedOrStuckShipments: number;
           paidRevenue: number;
           topProduct: { name: string; orderCount: number } | null;
-          productBreakdown: Array<{ name: string; orderCount: number }>;
-          cargoProfitBreakdown: Array<{ name: string; revenue: number; cost: number; profit: number; jobCount: number }>;
+          productBreakdown: Array<{ name: string; orderCount: number; change?: number | null }>;
+          cargoProfitBreakdown: Array<{ name: string; revenue: number; cost: number; profit: number; jobCount: number; currentProfit?: number; previousProfit?: number }>;
           revenueByMonth: Array<{ month: string; amount: number }>;
-          topClients?: Array<{ id: string; name: string; amount: number }>;
+          topClients?: Array<{ id: string; name: string; amount: number; change?: number | null }>;
           topRoute: { name: string; orderCount: number } | null;
           topCustomer: { id: string; name: string; companyName: string | null; paidAmount: number } | null;
         }>("/api/dashboard/summary"),
@@ -758,6 +761,9 @@ export function useDashboardStats(businessId: string | null | undefined) {
         escalatedCallsToday: summary.escalatedCallsToday,
         callsToday: summary.callsToday,
         unpaidInvoices: summary.unpaidInvoices,
+        paidInvoiceCount: summary.paidInvoiceCount,
+        totalInvoices: summary.totalInvoices,
+        activity: summary.activity,
         ordersAwaitingSupplierTracking: summary.ordersAwaitingSupplierTracking,
         airOrders: summary.airOrders,
         seaOrders: summary.seaOrders,
