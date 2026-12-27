@@ -5,7 +5,7 @@ const sections: Record<string, { label: string; href: string }> = {
   dashboard: { label: "Dashboard", href: "/dashboard" },
   orders: { label: "Shipments", href: "/orders" },
   quotes: { label: "Quotations", href: "/quotes" },
-  customers: { label: "Customers", href: "/customers" },
+  customers: { label: "Clients", href: "/customers" },
   finance: { label: "Finance", href: "/finance" },
   invoices: { label: "Invoices", href: "/finance" },
   settings: { label: "Settings", href: "/settings" },

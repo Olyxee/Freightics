@@ -91,7 +91,7 @@ const NAV_GROUPS = [
     { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   ] },
   { label: "Freight operations", items: [
-    { href: "/customers", label: "Customers", icon: Users },
+    { href: "/customers", label: "Clients", icon: Users },
     { href: "/quotes", label: "Quotations", icon: FileText },
     { href: "/orders", label: "Jobs", icon: Package },
   ] },

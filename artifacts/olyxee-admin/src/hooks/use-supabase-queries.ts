@@ -732,6 +732,7 @@ export function useDashboardStats(businessId: string | null | undefined) {
           productBreakdown: Array<{ name: string; orderCount: number }>;
           cargoProfitBreakdown: Array<{ name: string; revenue: number; cost: number; profit: number; jobCount: number }>;
           revenueByMonth: Array<{ month: string; amount: number }>;
+          topClients?: Array<{ id: string; name: string; amount: number }>;
           topRoute: { name: string; orderCount: number } | null;
           topCustomer: { id: string; name: string; companyName: string | null; paidAmount: number } | null;
         }>("/api/dashboard/summary"),
@@ -766,6 +767,7 @@ export function useDashboardStats(businessId: string | null | undefined) {
         productBreakdown: summary.productBreakdown,
         cargoProfitBreakdown: summary.cargoProfitBreakdown ?? [],
         revenueByMonth: summary.revenueByMonth,
+        topClients: summary.topClients ?? [],
         topRoute: summary.topRoute,
         topCustomer: summary.topCustomer,
       };

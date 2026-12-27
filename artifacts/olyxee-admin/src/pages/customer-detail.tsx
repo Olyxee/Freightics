@@ -96,7 +96,7 @@ export default function CustomerDetailPage() {
       {/* Back */}
       <Link href="/customers">
         <Button variant="ghost" size="sm" className="gap-2 -ml-2 text-muted-foreground">
-          <ArrowLeft className="h-4 w-4" /> Customers
+          <ArrowLeft className="h-4 w-4" /> Clients
         </Button>
       </Link>
 

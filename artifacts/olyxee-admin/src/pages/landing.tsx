@@ -56,7 +56,7 @@ const DEMO_DETAILS = ["Sea Freight · China → South Africa · 20 ft container"
 const DEMO_REFS = ["FSL-0023-2026"];
 
 const FREE_PLAN_ITEMS = [
-  "Customers, jobs and shipments",
+  "Clients, jobs and shipments",
   "Air and sea freight workflows",
   "Customer tracking and status updates",
   "Invoicing, costs and billing",
@@ -352,7 +352,7 @@ const WorkflowSection: FC = () => {
   const callouts = [
     { icon: ShieldCheck, title: "Shipment and billing tracked separately", body: "Prepaid or postpaid, per job." },
     { icon: Globe, title: "VAT & duty and customs built in", body: "Part of the flow, not an afterthought." },
-    { icon: Smartphone, title: "Customers see confirmed stages", body: "On their tracking page, on any phone." },
+    { icon: Smartphone, title: "Clients see confirmed stages", body: "On their tracking page, on any phone." },
   ];
 
   return (
@@ -450,7 +450,7 @@ const demoField = "h-11 rounded-xl border-transparent bg-muted/50 shadow-none";
 
 const DEMO_NAV = [
   { label: "Dashboard", icon: LayoutDashboard },
-  { label: "Customers", icon: Users },
+  { label: "Clients", icon: Users },
   { label: "Jobs", icon: Package },
   { label: "Finance", icon: Wallet },
 ];
@@ -854,7 +854,7 @@ const JobDemoSection: FC = () => (
   </section>
 );
 
-// ─── Customers ──────────────────────────────────────────────────────────
+// ─── Clients ──────────────────────────────────────────────────────────
 const DEMO_DIRECTORY = [
   { name: "Thabo Nkosi", initials: "TN", email: "thabo@ubuntu-retail.co.za", phone: "+27 82 555 0101", company: "Ubuntu Retail" },
   { name: "Naledi Mokoena", initials: "NM", email: "naledi@africatrade.co.za", phone: "+27 72 555 0102", company: "Africa Trade Hub" },
@@ -958,7 +958,7 @@ const CustomerExperienceSection: FC = () => (
 
         <div className="flex min-h-[500px] flex-col overflow-hidden rounded-2xl bg-neutral-950 bg-[radial-gradient(120%_75%_at_50%_112%,rgba(220,38,38,0.75),rgba(220,38,38,0.18)_45%,transparent_72%)] font-ui">
           <div className="p-8 pb-0 md:p-10 md:pb-0">
-            <h3 className="text-2xl font-bold tracking-tight text-white">Customers track it themselves.</h3>
+            <h3 className="text-2xl font-bold tracking-tight text-white">Clients track it themselves.</h3>
             <ul className="mt-5 flex flex-wrap gap-2">
               {["Your logo and colours", "Any phone", "WordPress plugin"].map((c) => (
                 <li key={c} className="rounded-full border border-white/15 bg-white/10 px-3 py-1 text-[13px] font-medium text-neutral-100">{c}</li>

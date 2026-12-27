@@ -53,7 +53,7 @@ function formatPrice(price: number): string {
 
 const TIERS: PlanId[] = ["free", "business"];
 
-const STARTER_CORE = ["Customers, RFQs and quotation drafts", "Air and sea shipments with public tracking", "Customer notifications", "Invoice generation", "Job profitability and reporting"];
+const STARTER_CORE = ["Clients, RFQs and quotation drafts", "Air and sea shipments with public tracking", "Customer notifications", "Invoice generation", "Job profitability and reporting"];
 
 const SCALE_CORE = ["Card and EFT payment links with direct settlement", "Automatic reconciliation and payment alerts", "Deposits, balances and transaction history", "Invite teammates and control access"];
 

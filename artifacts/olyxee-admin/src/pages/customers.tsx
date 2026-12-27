@@ -159,7 +159,7 @@ export default function CustomersPage() {
         <div className="relative z-10 max-w-xl">
           <h1 className="flex flex-wrap items-baseline gap-x-3 font-bold tracking-tight text-white">
             {workspaceCustomers && <span className="text-5xl tabular-nums sm:text-6xl">{workspaceCustomers.total.toLocaleString()}</span>}
-            <span className="text-2xl sm:text-3xl">{workspaceCustomers?.total === 1 ? "Customer" : "Customers"}</span>
+            <span className="text-2xl sm:text-3xl">{workspaceCustomers?.total === 1 ? "Customer" : "Clients"}</span>
           </h1>
         </div>
         <div className="relative z-10">

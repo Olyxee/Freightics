@@ -161,7 +161,7 @@ export default function QuotesPage() {
             <DialogContent className="max-w-lg"><DialogHeader><DialogTitle>Select customer</DialogTitle><DialogDescription>A quotation must belong to a customer. Select their profile to prefill the quotation.</DialogDescription></DialogHeader>
               <CustomerSearch showRecent onSelect={customer=>{setDraftCustomer(customer);setCreating(false)}} />
               <p className="text-xs text-muted-foreground">Search your workspace customer directory to start a quotation.</p>
-              <div className="flex items-center justify-between gap-3 pt-3"><Button variant="ghost" onClick={()=>setCreating(false)}>Cancel</Button><Button variant="secondary" asChild><Link href="/customers">Add customer in Customers</Link></Button></div>
+              <div className="flex items-center justify-between gap-3 pt-3"><Button variant="ghost" onClick={()=>setCreating(false)}>Cancel</Button><Button variant="secondary" asChild><Link href="/customers">Add customer in Clients</Link></Button></div>
             </DialogContent>
           </Dialog>
           <RfqIntegrations open={open} onClose={() => setOpen(false)} />

@@ -15,7 +15,7 @@ import { humanizeAudit, formatWhen, type AuditTone } from "@/lib/audit-humanize"
 const ENTITY_OPTIONS: { value: string; label: string }[] = [
   { value: "all", label: "Everything" },
   { value: "order", label: "Orders" },
-  { value: "customer", label: "Customers" },
+  { value: "customer", label: "Clients" },
   { value: "user", label: "Users" },
   { value: "business", label: "Business" },
 ];

@@ -177,6 +177,13 @@ router.get("/dashboard/summary", requireAuth, async (req, res) => {
       productBreakdown: rankedProducts.slice(0, 5).map(([name, orderCount]) => ({ name, orderCount })),
       cargoProfitBreakdown,
       revenueByMonth,
+      topClients: [...paidByCustomer.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 5)
+        .map(([id, amount]) => {
+          const customer = customers.find(item => item.id === id);
+          return { id, name: customer?.companyName || customer?.fullName || "Unknown customer", amount };
+        }),
       topRoute: topRoute ? { name: topRoute[0], orderCount: topRoute[1] } : null,
       topCustomer: topCustomerEntry ? {
         id: topCustomerEntry[0],
