@@ -5,6 +5,7 @@ import os
 import re
 from botocore.exceptions import ClientError
 from email.parser import BytesParser
+from html.parser import HTMLParser
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 import boto3
@@ -53,6 +54,54 @@ def attachments(message, bucket, message_id):
     return result
 
 
+class EmailTextParser(HTMLParser):
+    """Extract text from email HTML without executing or loading external content."""
+
+    block_tags = {"address", "blockquote", "br", "div", "h1", "h2", "h3",
+                  "h4", "h5", "h6", "li", "p", "pre", "table", "tr", "td", "th"}
+    ignored_tags = {"head", "script", "style", "template"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+        self.ignored = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.ignored_tags:
+            self.ignored.append(tag)
+        elif not self.ignored and tag in self.block_tags:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        if self.ignored:
+            if tag == self.ignored[-1]:
+                self.ignored.pop()
+        elif tag in self.block_tags:
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        if not self.ignored:
+            self.parts.append(re.sub(r"\s+", " ", data))
+
+    def text(self):
+        return "\n".join(line.strip() for line in "".join(self.parts).splitlines() if line.strip())
+
+
+def message_body(message):
+    plain = message.get_body(preferencelist=("plain",))
+    if plain:
+        body = plain.get_content()
+        if body.strip():
+            return body[:100000]
+    html = message.get_body(preferencelist=("html",))
+    if not html:
+        return ""
+    parser = EmailTextParser()
+    parser.feed(html.get_content())
+    parser.close()
+    return parser.text()[:100000]
+
+
 def contact_details(message, body):
     forwarded = bool(re.match(r"^\s*(fw|fwd)\s*:", str(message["Subject"] or ""), re.I)
                      or re.search(r"forwarded message|original message|^From:\s*.+\n(?:Sent|Date):",
@@ -88,8 +137,7 @@ def process(record):
     message = BytesParser(policy=email.policy.default).parsebytes(raw)
     if message.defects:
         raise ValueError("Malformed message")
-    plain = message.get_body(preferencelist=("plain",))
-    body = plain.get_content()[:100000] if plain else ""
+    body = message_body(message)
     files = attachments(message, bucket, message_id)
     secret = secrets.get_secret_value(SecretId=os.environ["INGEST_SECRET_ARN"])["SecretString"]
     for recipient in sorted({value.lower() for value in receipt["recipients"]}):
