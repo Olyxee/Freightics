@@ -24,6 +24,7 @@ import { useAuth } from "@/contexts/auth-context";
 import { plans, isFeatureEnabled, type PlanId } from "@/lib/launch";
 import { Link } from "wouter";
 import { LogoUpload } from "@/components/logo-upload";
+import { RfqInboxDetails } from "@/components/rfq-inbox-settings";
 import { Skeleton } from "@/components/ui/skeleton";
 import { compressLogo, compressFavicon } from "@/lib/image-processing";
 import { safeTimeAgo } from "@/lib/date-utils";
@@ -636,6 +637,7 @@ const NAV_GROUPS = [
   ]},
   { group: "Customer Experience", items: [
     { id: "tracking", label: "Tracking Page", icon: MapPin },
+    { id: "rfq-inbox", label: "RFQ Inbox", icon: Mail },
   ]},
   { group: "Customer Invoicing", items: [
     { id: "invoicing", label: "Invoice Settings", icon: FileText },
@@ -949,6 +951,13 @@ export default function SettingsPage({ inModal = false }: { inModal?: boolean } 
                 // tab covers the prefix, authorising your site, adding the page and
                 // linking customers.
                 return <TrackingCustomizationSection />;
+              case "rfq-inbox":
+                return (
+                  <div>
+                    <PageHeader title="RFQ Inbox" description="Receive freight enquiries from your company email or website in Quotations." />
+                    <RfqInboxDetails />
+                  </div>
+                );
               case "invoicing":
                 return <InvoiceProfileSection />;
               case "profile":

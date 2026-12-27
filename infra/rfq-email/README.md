@@ -2,9 +2,13 @@
 
 SES stores original mail in a private S3 bucket and publishes receipt metadata to SNS. SQS buffers processing, and Lambda submits plain-text enquiries to Freightics using the SMTP envelope recipient. The database transaction deduplicates by SES message ID and recipient.
 
+## Workspace inbox rollout
+
+New workspace signup allocates the inbox in the same transaction as workspace creation. Apply `lib/db/drizzle/0014_rfq_inbox_backfill.sql` to allocate one inbox for every existing workspace that does not yet have one. It is safe to rerun and preserves current addresses. Ensure migration 0013 has successfully installed the unique workspace index first. The database test is `psql -v ON_ERROR_STOP=1 -f lib/db/tests/rfq_inbox_backfill.sql` against a disposable PostgreSQL database. After deployment, verify no workspace lacks an inbox, open **Settings → RFQ Inbox** in an existing and a newly created workspace, confirm the address matches Quotations → RFQ integrations, and send a test enquiry to each. Verify that each appears only in its intended workspace. Forwarding from a business mailbox or website remains a one-time business-side action; no tenant-specific AWS credentials or DNS setup is required.
+
 ## Activation
 
-1. Apply migrations 0012 and 0013 before rolling out the API. Configure a random secret of at least 32 characters as RFQ_INGEST_SECRET on the API. Store the same value as a plain secret string in Cape Town Secrets Manager. Pass its ARN to the deployment script.
+1. Apply migrations 0012, 0013 and 0014 before rolling out the API (on PostgreSQL 13+). Configure a random secret of at least 32 characters as RFQ_INGEST_SECRET on the API. Store the same value as a plain secret string in Cape Town Secrets Manager. Pass its ARN to the deployment script.
 2. Verify inbound.freightics.olyxee.com as an SES domain identity in af-south-1. Publish the records SES provides for that identity. Prepare a regional S3 artifact bucket and inspect the currently active receipt rule set and any overlapping rules.
 3. Run deploy.ps1 with the inspected receipt rule set, the artifact bucket, the secret ARN and the HTTPS URL ending in /api/internal/rfq-email. Review and execute the resulting change set. It adds a single disabled rule. Existing rule set activation and existing company MX records remain under operator control.
 4. Verify the disabled rule uses the dedicated domain. Enable just this rule in the SES console, then publish MX priority 10 for inbound.freightics.olyxee.com pointing to inbound-smtp.af-south-1.amazonaws.com. Forward a test email and check the target workspace.

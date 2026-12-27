@@ -67,7 +67,7 @@ router.get("/quotes/inbox", requireAuth, async (req, res) => {
       where: eq(workspaceEmailConnectionsTable.businessId, businessId),
     });
   }
-  res.json({ address: existing?.inboundAddress ?? null });
+  res.set("Cache-Control", "private, no-store").json({ address: existing?.inboundAddress ?? null });
 });
 
 router.post("/quotes/inbox", requireAuth, async (req, res) => {
@@ -80,7 +80,7 @@ router.post("/quotes/inbox", requireAuth, async (req, res) => {
   const inbox = await db.query.workspaceEmailConnectionsTable.findFirst({
     where: eq(workspaceEmailConnectionsTable.businessId, businessId),
   });
-  res.json({ address: inbox?.inboundAddress ?? null });
+  res.set("Cache-Control", "private, no-store").json({ address: inbox?.inboundAddress ?? null });
 });
 
 router.post("/internal/rfq-email", async (req, res) => {
