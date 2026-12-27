@@ -1,6 +1,7 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { Router } from "express";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
+import { S3Client, GetObjectCommand, GetObjectTaggingCommand } from "@aws-sdk/client-s3";
 import { z } from "zod";
 import { auditLogsTable, db, inboundEmailMessagesTable, quoteRequestsTable, workspaceEmailConnectionsTable } from "@workspace/db";
 import { requireAuth } from "../lib/auth";
@@ -14,6 +15,45 @@ const message = z.object({
   sender: email,
   subject: z.string().max(300),
   body: z.string().max(100_000),
+  contact: z.object({ forwarded: z.boolean().optional(), email: email.optional().catch(undefined),
+    name: z.string().max(300).optional().catch(undefined), phone: z.string().max(200).optional(),
+    companyName: z.string().max(200).optional() }).default({}),
+  attachments: z.array(z.object({
+    name: z.string().regex(/^[a-zA-Z0-9._ -]{1,120}$/),
+    contentType: z.enum(["application/pdf", "image/png", "image/jpeg"]),
+    storageKey: z.string().regex(/^attachments\/[a-zA-Z0-9_-]{1,200}\/\d+$/),
+  })).max(10).default([]),
+});
+
+router.get("/quotes/requests/:id/attachments/:index", requireAuth, async (req, res) => {
+  const businessId: string = (req as any).businessId;
+  const rfq = await db.query.quoteRequestsTable.findFirst({
+    where: and(eq(quoteRequestsTable.id, String(req.params.id)), eq(quoteRequestsTable.businessId, businessId)),
+  });
+  const index = String(req.params.index);
+  const file = /^\d+$/.test(index) ? rfq?.attachments?.[Number(index)] : undefined;
+  if (!file?.storageKey || !file.storageKey.startsWith("attachments/")) { res.status(404).end(); return; }
+  const Bucket = process.env.RFQ_MAIL_BUCKET;
+  if (!Bucket) { res.status(503).json({ error: "Attachment storage unavailable" }); return; }
+  const client = new S3Client({ region: "af-south-1" });
+  try {
+    const object = { Bucket, Key: file.storageKey };
+    const tags = await client.send(new GetObjectTaggingCommand(object));
+    if (!tags.TagSet?.some(tag => tag.Key === "GuardDutyMalwareScanStatus" && tag.Value === "NO_THREATS_FOUND")) {
+      res.status(423).json({ error: "Attachment is awaiting clearance or was blocked by malware screening" });
+      return;
+    }
+    const content = await client.send(new GetObjectCommand({ ...object, VersionId: tags.VersionId }));
+    if (!content.Body || !content.ContentLength || content.ContentLength > 5 * 1024 * 1024) {
+      res.status(404).end(); return;
+    }
+    res.set("Cache-Control", "private, no-store").set("X-Content-Type-Options", "nosniff");
+    res.attachment(file.name).type("application/octet-stream").send(Buffer.from(await content.Body.transformToByteArray()));
+  } catch {
+    res.status(503).json({ error: "Attachment is unavailable or has expired" });
+  } finally {
+    client.destroy();
+  }
 });
 
 router.get("/quotes/inbox", requireAuth, async (req, res) => {
@@ -52,7 +92,10 @@ router.post("/internal/rfq-email", async (req, res) => {
   }
   const parsed = message.safeParse(req.body);
   if (!parsed.success) { res.status(400).end(); return; }
-  const { messageId, recipient, sender, subject, body } = parsed.data;
+  const { messageId, recipient, sender, subject, body, contact, attachments } = parsed.data;
+  if (attachments.some(file => !file.storageKey.startsWith(`attachments/${messageId}/`))) {
+    res.status(400).end(); return;
+  }
   await db.transaction(async tx => {
     const inbox = await tx.query.workspaceEmailConnectionsTable.findFirst({
       where: eq(workspaceEmailConnectionsTable.inboundAddress, recipient),
@@ -62,13 +105,13 @@ router.post("/internal/rfq-email", async (req, res) => {
     const id = randomUUID();
     const inserted = await tx.insert(inboundEmailMessagesTable).values({
       id, businessId, providerMessageId: `ses:${messageId}:${recipient}`,
-      fromAddress: sender, toAddress: recipient, subject, bodyText: body,
+      fromAddress: sender, toAddress: recipient, subject, bodyText: body, attachments,
     }).onConflictDoNothing().returning({ id: inboundEmailMessagesTable.id });
     if (!inserted.length) return;
     const rfqId = randomUUID();
     await tx.insert(quoteRequestsTable).values({
       id: rfqId, businessId, source: "email", inboundMessageId: id, subject,
-      originalBody: body, extractedData: { email: sender },
+      originalBody: body, attachments, extractedData: contact.forwarded ? { forwarded: true } : contact,
     });
     await tx.insert(auditLogsTable).values({
       id: randomUUID(), businessId, action: "RECEIVE_RFQ_EMAIL", entityType: "quote_request", entityId: rfqId,

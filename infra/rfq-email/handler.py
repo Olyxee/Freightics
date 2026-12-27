@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import re
+from botocore.exceptions import ClientError
 from email.parser import BytesParser
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -20,6 +21,54 @@ class NoRedirects(HTTPRedirectHandler):
 
 
 http = build_opener(NoRedirects())
+
+def attachments(message, bucket, message_id):
+    allowed = {
+        ".pdf": ("application/pdf", b"%PDF-"),
+        ".png": ("image/png", b"\x89PNG\r\n\x1a\n"),
+        ".jpg": ("image/jpeg", b"\xff\xd8\xff"),
+        ".jpeg": ("image/jpeg", b"\xff\xd8\xff"),
+    }
+    result = []
+    for index, part in enumerate(message.walk()):
+        name = part.get_filename()
+        if not name or part.is_multipart():
+            continue
+        name = re.sub(r"[^a-zA-Z0-9._ -]", "_", name)[-120:]
+        spec = allowed.get(os.path.splitext(name)[1].lower())
+        if not spec or part.get_content_type() != spec[0]:
+            continue
+        data = part.get_payload(decode=True)
+        if part.defects or not data or len(data) > 5 * 1024 * 1024 or not data.startswith(spec[1]):
+            continue
+        key = f"attachments/{message_id}/{index}"
+        try:
+            s3.put_object(Bucket=bucket, Key=key, Body=data, ContentType=spec[0], IfNoneMatch="*")
+        except ClientError as exc:
+            if exc.response["ResponseMetadata"]["HTTPStatusCode"] != 412:
+                raise
+        result.append({"name": name, "contentType": spec[0], "storageKey": key})
+        if len(result) == 10:
+            break
+    return result
+
+
+def contact_details(message, body):
+    forwarded = bool(re.match(r"^\s*(fw|fwd)\s*:", str(message["Subject"] or ""), re.I)
+                     or re.search(r"forwarded message|original message|^From:\s*.+\n(?:Sent|Date):",
+                                  body, re.I | re.M)
+                     or any(part.get_content_type() == "message/rfc822" for part in message.walk()))
+    if forwarded:
+        return {"forwarded": True}
+    sender = getattr(message["From"], "addresses", ())
+    details = {}
+    if len(sender) == 1:
+        details.update(email=sender[0].addr_spec, name=sender[0].display_name[:300])
+    for field, label in [("phone", r"phone|tel|mobile"), ("companyName", r"company|organisation|organization")]:
+        match = re.search(rf"^(?:{label})\s*:\s*([^\r\n]+)", body, re.I | re.M)
+        if match:
+            details[field] = match[1].strip()[:200]
+    return details
 
 
 def process(record):
@@ -41,8 +90,9 @@ def process(record):
         raise ValueError("Malformed message")
     plain = message.get_body(preferencelist=("plain",))
     body = plain.get_content()[:100000] if plain else ""
+    files = attachments(message, bucket, message_id)
     secret = secrets.get_secret_value(SecretId=os.environ["INGEST_SECRET_ARN"])["SecretString"]
-    for recipient in set(receipt["recipients"]):
+    for recipient in sorted({value.lower() for value in receipt["recipients"]}):
         if not recipient.lower().endswith("@" + os.environ["INBOUND_DOMAIN"]):
             continue
         payload = {
@@ -51,6 +101,8 @@ def process(record):
             "sender": event["mail"]["source"],
             "subject": str(message["Subject"] or "")[:300],
             "body": body,
+            "attachments": files,
+            "contact": contact_details(message, body),
         }
         request = Request(os.environ["INGEST_URL"], data=json.dumps(payload).encode(),
                           headers={"Content-Type": "application/json", "Authorization": "Bearer " + secret})

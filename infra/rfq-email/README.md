@@ -10,7 +10,20 @@ SES stores original mail in a private S3 bucket and publishes receipt metadata t
 4. Verify the disabled rule uses the dedicated domain. Enable just this rule in the SES console, then publish MX priority 10 for inbound.freightics.olyxee.com pointing to inbound-smtp.af-south-1.amazonaws.com. Forward a test email and check the target workspace.
 5. Check CloudWatch queue-age and dead-letter alarms. Inspect the affected delivery privately and use SQS DLQ redrive after resolving a processing problem. Retries after a committed request reuse the original RFQ.
 
-Disable only the dedicated receipt rule to pause new processing. Keep the storage and queues available during recovery. Raw mail expires according to RetentionDays. Attachments remain in the raw message and this revision does not expose them to staff.
+Run the deployment script from PowerShell 7. The artifact bucket must already exist in Cape Town. Use a Secrets Manager ARN for a plaintext secret containing the exact API ingestion secret.
+
+```powershell
+aws ses describe-active-receipt-rule-set --region af-south-1
+aws cloudformation validate-template --region af-south-1 --template-body file://infra/rfq-email/template.json
+./infra/rfq-email/deploy.ps1 -Stack freightics-rfq -ReceiptRuleSet <active-rule-set> -ArtifactBucket <regional-artifact-bucket> -SecretArn <secret-arn> -IngestUrl https://freightics.olyxee.com/api/internal/rfq-email
+aws cloudformation execute-change-set --region af-south-1 --stack-name freightics-rfq --change-set-name <reviewed-change-set>
+```
+
+Set RFQ_MAIL_BUCKET to the stack's MailBucket output. Give the API execution identity only s3:GetObject, s3:GetObjectVersion and s3:GetObjectTagging on that bucket's attachments prefix. Configure the AWS SDK credential chain through the deployment platform. Confirm GuardDuty Malware Protection reports an active plan before enabling the receipt rule. Verify one clean attachment can be downloaded and an unscanned attachment is blocked.
+
+PDF, PNG and JPEG attachments are checked against declared MIME type and file signature. The worker accepts at most ten attachments of up to 5 MiB each. GuardDuty scans the extracted objects and tags the results. Staff downloads require authenticated workspace access and a clean result. Forwarded mail requires manual customer identification from the original message.
+
+To pause receipt run `./infra/rfq-email/rollback.ps1 -ReceiptRuleSet <active-rule-set> -Stack freightics-rfq`. Keep storage and queues available during recovery. Raw mail and extracted attachments expire according to RetentionDays.
 
 - [AWS SES regional endpoints](https://docs.aws.amazon.com/general/latest/gr/ses.html)
 - [SES regional receiving requirements](https://docs.aws.amazon.com/ses/latest/dg/regions.html)

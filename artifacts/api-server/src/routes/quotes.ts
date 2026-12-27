@@ -35,11 +35,20 @@ router.get("/quotes/requests/:id/customer-matches", requireAuth, async (req, res
   const incoming: any = request.extractedData ?? {};
   const customers = await db.select().from(customersTable).where(eq(customersTable.businessId, businessId));
   const matches = customers.map(customer => {
-    const scores = { name: Math.max(similarity(incoming.name, customer.fullName), similarity(incoming.companyName, customer.companyName)), email: similarity(incoming.email, customer.email), phone: similarity(incoming.phone, customer.phone), address: similarity(incoming.address, customer.address) };
+    const sender = typeof incoming.email === "string" ? incoming.email.trim().toLowerCase() : "";
+    const phone = (value: unknown) => String(value ?? "").replace(/\D/g, "").replace(/^(?:0027|27)(?=\d{9}$)/, "0");
+    const incomingPhone = phone(incoming.phone);
+    const scores = {
+      name: similarity(incoming.name, customer.fullName),
+      company: similarity(incoming.companyName, customer.companyName),
+      email: sender && sender === customer.email.trim().toLowerCase() ? 1 : 0,
+      phone: incomingPhone.length >= 7 && incomingPhone === phone(customer.phone) ? 1 : 0,
+      address: similarity(incoming.address, customer.address),
+    };
     const score = Math.max(scores.name, scores.email, scores.phone, scores.address);
     return { customer, score, matchedFields: Object.entries(scores).filter(([, value]) => value >= .75).map(([key]) => key), conflicts: Object.entries({ email: [incoming.email, customer.email], phone: [incoming.phone, customer.phone] }).filter(([, values]) => values[0] && values[1] && normalize(values[0]) !== normalize(values[1])).map(([key]) => key) };
   }).filter(match => match.score >= .55).sort((a, b) => b.score - a.score).slice(0, 5);
-  res.json({ incoming, matches, requiresReview: matches.some(match => match.score < 1 || match.conflicts.length > 0) });
+  res.json({ incoming, matches, attachments: (request.attachments ?? []).map(({ name }) => ({ name })), originalBody: request.originalBody, requiresReview: matches.length > 0 });
 });
 
 router.post("/quotes/requests", requireAuth, requireMinimumRole("staff"), async (req, res) => {
