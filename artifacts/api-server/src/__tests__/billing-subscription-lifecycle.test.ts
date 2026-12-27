@@ -199,7 +199,12 @@ vi.mock("../lib/id", () => ({ generateId: () => `evt_${++idCounter}` }));
 vi.mock("../lib/env", () => ({ getAllowedOrigins: () => true }));
 vi.mock("../lib/paystack", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/paystack")>();
-  return { ...actual, verifyTransaction: vi.fn() };
+  return {
+    ...actual,
+    verifyTransaction: vi.fn(),
+    disableSubscription: vi.fn(),
+    fetchSubscriptionEmailToken: vi.fn(),
+  };
 });
 
 const SECRET = "sk_test_lifecycle_secret";
@@ -641,6 +646,173 @@ describe("Paystack subscription lifecycle webhooks", () => {
 
       expect(again.body).toMatchObject({ processed: true, activated: false });
       expect(state.events).toHaveLength(1);
+    });
+  });
+
+  describe("plan change supersedes the old subscription", () => {
+    async function verifyScale(app: express.Express, ref = "olyxee_biz_1_up") {
+      const { verifyTransaction } = await import("../lib/paystack");
+      vi.mocked(verifyTransaction).mockResolvedValue({
+        status: "success",
+        reference: ref,
+        amountMinor: 99900,
+        currency: "ZAR",
+        customerCode: "CUS_1",
+        metadata: { businessId: "biz_1", plan: "business" },
+      });
+      return request(app).get(`/billing/verify/${ref}`);
+    }
+    const starterBusiness = (o: Row = {}) =>
+      scaleBusiness({
+        plan: "free",
+        billingSubscriptionCode: "SUB_OLD",
+        billingEmailToken: "tok_old",
+        ...o,
+      });
+
+    beforeEach(async () => {
+      const ps = await import("../lib/paystack");
+      vi.mocked(ps.disableSubscription).mockReset().mockResolvedValue(undefined);
+      vi.mocked(ps.fetchSubscriptionEmailToken).mockReset().mockResolvedValue("tok_fetched");
+    });
+
+    it("disables the old Starter subscription when Scale is activated", async () => {
+      const { disableSubscription } = await import("../lib/paystack");
+      state.businesses = [starterBusiness()];
+
+      const res = await verifyScale(await buildApp());
+
+      expect(res.body).toEqual({ status: "success", activated: true });
+      expect(disableSubscription).toHaveBeenCalledTimes(1);
+      expect(disableSubscription).toHaveBeenCalledWith("SUB_OLD", "tok_old");
+      expect(biz()).toMatchObject({
+        plan: "business",
+        subscriptionStatus: "active",
+        billingSubscriptionCode: null,
+        billingEmailToken: null,
+        cancelAtPeriodEnd: false,
+      });
+    });
+
+    it("ignores the disable/not_renew events Paystack sends back for the old code", async () => {
+      // Re-buying the same plan is the dangerous case: the old subscription's
+      // events carry the SAME plan code as the business, so they would match
+      // it by customer and cancel the plan that was just paid for.
+      state.businesses = [scaleBusiness({ billingSubscriptionCode: "SUB_OLD", billingEmailToken: "tok_old" })];
+      const app = await buildApp();
+      await verifyScale(app);
+
+      const old = { subscription_code: "SUB_OLD", plan: { plan_code: SCALE_CODE } };
+      const a = await send(app, subEvent("subscription.not_renew", old));
+      const b = await send(app, subEvent("subscription.disable", old));
+
+      expect(a.body).toMatchObject({ received: true, changed: false });
+      expect(b.body).toMatchObject({ received: true, changed: false });
+      expect(biz()).toMatchObject({
+        plan: "business",
+        subscriptionStatus: "active",
+        cancelAtPeriodEnd: false,
+      });
+      expect(biz().subscriptionCancelledAt).toBeNull();
+    });
+
+    it("links the new subscription afterwards and a later cancellation still works", async () => {
+      state.businesses = [starterBusiness()];
+      const app = await buildApp();
+      await verifyScale(app);
+
+      const created = await send(app, subEvent("subscription.create", { subscription_code: "SUB_NEW" }));
+      expect(created.body).toMatchObject({ processed: true, changed: true });
+      expect(biz().billingSubscriptionCode).toBe("SUB_NEW");
+
+      await send(app, subEvent("subscription.not_renew", { subscription_code: "SUB_NEW" }));
+      expect(biz()).toMatchObject({ plan: "business", cancelAtPeriodEnd: true });
+    });
+
+    it("reads the email token from Paystack when none is stored", async () => {
+      const { disableSubscription, fetchSubscriptionEmailToken } = await import("../lib/paystack");
+      state.businesses = [starterBusiness({ billingEmailToken: null })];
+
+      await verifyScale(await buildApp());
+
+      expect(fetchSubscriptionEmailToken).toHaveBeenCalledWith("SUB_OLD");
+      expect(disableSubscription).toHaveBeenCalledWith("SUB_OLD", "tok_fetched");
+    });
+
+    it("keeps the new plan active when Paystack refuses to disable the old subscription", async () => {
+      const { disableSubscription } = await import("../lib/paystack");
+      vi.mocked(disableSubscription).mockRejectedValue(new Error("Paystack unavailable"));
+      state.businesses = [starterBusiness()];
+
+      const res = await verifyScale(await buildApp());
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ status: "success", activated: true });
+      expect(biz()).toMatchObject({ plan: "business", subscriptionStatus: "active" });
+    });
+
+    it("does nothing when there is no earlier subscription", async () => {
+      const { disableSubscription } = await import("../lib/paystack");
+      state.businesses = [starterBusiness({ billingSubscriptionCode: null, billingEmailToken: null })];
+
+      await verifyScale(await buildApp());
+
+      expect(disableSubscription).not.toHaveBeenCalled();
+      expect(biz().plan).toBe("business");
+    });
+
+    it("does not touch an earlier subscription that has already ended", async () => {
+      const { disableSubscription } = await import("../lib/paystack");
+      state.businesses = [starterBusiness()];
+      state.events = [{ dedupeKey: "paystack:subscription.not_renew:SUB_OLD" }];
+
+      await verifyScale(await buildApp());
+
+      expect(disableSubscription).not.toHaveBeenCalled();
+    });
+
+    it("does not disable the subscription the payment itself belongs to", async () => {
+      const { disableSubscription } = await import("../lib/paystack");
+      state.businesses = [scaleBusiness({ billingSubscriptionCode: "SUB_1" })];
+
+      await send(await buildApp(), {
+        event: "charge.success",
+        data: {
+          reference: "olyxee_biz_1_same",
+          amount: 99900,
+          currency: "ZAR",
+          metadata: { businessId: "biz_1", plan: "business" },
+          customer: { customer_code: "CUS_1" },
+          subscription: { subscription_code: "SUB_1" },
+        },
+      });
+
+      expect(disableSubscription).not.toHaveBeenCalled();
+    });
+
+    it("disables the old subscription only once when the payment is verified twice", async () => {
+      const { disableSubscription } = await import("../lib/paystack");
+      state.businesses = [starterBusiness()];
+      const app = await buildApp();
+
+      await verifyScale(app);
+      const again = await verifyScale(app);
+
+      expect(again.body).toEqual({ status: "success", activated: false });
+      expect(disableSubscription).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not disable anything when the activation transaction fails", async () => {
+      const { disableSubscription } = await import("../lib/paystack");
+      state.businesses = [starterBusiness()];
+      state.failNextBusinessUpdate = true;
+
+      const res = await verifyScale(await buildApp());
+
+      expect(res.status).toBe(502);
+      expect(disableSubscription).not.toHaveBeenCalled();
+      expect(biz()).toMatchObject({ plan: "free", billingSubscriptionCode: "SUB_OLD" });
+      expect(state.events).toHaveLength(0);
     });
   });
 

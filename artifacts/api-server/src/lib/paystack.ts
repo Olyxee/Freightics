@@ -136,6 +136,26 @@ export async function verifyTransaction(
   };
 }
 
+// Subscription management. Disabling needs the subscription code AND the
+// subscription's email token (Paystack POST /subscription/disable). The token
+// is stored from subscription.create when available; otherwise it is read from
+// the subscription itself (GET /subscription/:code).
+export async function fetchSubscriptionEmailToken(code: string): Promise<string | null> {
+  const data = await paystackFetch<{ data?: { email_token?: string } }>(
+    `/subscription/${encodeURIComponent(code)}`,
+    { method: "GET" },
+  );
+  const token = data.data?.email_token;
+  return typeof token === "string" && token ? token : null;
+}
+
+export async function disableSubscription(code: string, token: string): Promise<void> {
+  await paystackFetch("/subscription/disable", {
+    method: "POST",
+    body: JSON.stringify({ code, token }),
+  });
+}
+
 // Verifies the x-paystack-signature header (HMAC-SHA512 of the raw body with
 // the secret key). Requires the raw request body, not the parsed object.
 function verifyLegacySignature(rawBody: Buffer | string, signature: string | undefined): boolean {

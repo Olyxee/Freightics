@@ -18,6 +18,8 @@ import {
   verifyTransaction,
   verifyWebhookSignature,
   planAmountMinor,
+  disableSubscription,
+  fetchSubscriptionEmailToken,
 } from "../lib/paystack";
 import { lapsedEntitlementChanges } from "../lib/subscription-lifecycle";
 // ─── Paystack billing backend ────────────────────────────────────────────────
@@ -406,6 +408,18 @@ function isUniqueViolation(err: unknown): boolean {
 // fails, the dedupe row is rolled back too, so Paystack's retry (or the next
 // verify) activates the plan instead of being mistaken for a duplicate.
 async function activatePlan(p: ActivateParams): Promise<boolean> {
+  // A customer who changes plan ends up with a second Paystack subscription.
+  // The one this activation replaces must be switched off, or they are billed
+  // for both every month. Decided from the state before this activation.
+  const previous = await db.query.businessesTable.findFirst({
+    where: eq(businessesTable.id, p.businessId),
+  });
+  const oldCode = previous?.billingSubscriptionCode ?? null;
+  const supersede =
+    oldCode && oldCode !== p.subscriptionCode && !(await isSubscriptionEnded(oldCode))
+      ? { code: oldCode, token: previous?.billingEmailToken ?? null }
+      : null;
+
   try {
     await db.transaction(async (tx) => {
       await tx.insert(billingEventsTable).values({
@@ -415,6 +429,23 @@ async function activatePlan(p: ActivateParams): Promise<boolean> {
         reference: p.reference,
         businessId: p.businessId,
       });
+      if (supersede) {
+        // Paystack answers a disable with subscription.disable / not_renew
+        // events for the OLD code. Pre-recording them makes those deliveries
+        // duplicates, so they cannot cancel the plan that was just paid for.
+        for (const type of ["subscription.disable", "subscription.not_renew"]) {
+          await tx
+            .insert(billingEventsTable)
+            .values({
+              id: generateId(),
+              dedupeKey: `paystack:${type}:${supersede.code}`,
+              eventType: "subscription.superseded",
+              reference: p.reference,
+              businessId: p.businessId,
+            })
+            .onConflictDoNothing();
+        }
+      }
       await tx
         .update(businessesTable)
     .set({
@@ -424,7 +455,13 @@ async function activatePlan(p: ActivateParams): Promise<boolean> {
       // Only overwrite with a real code. The initial plan charge often has no
       // subscription code; subscription.create links it, and must not be
       // wiped if it arrives before this activation.
-      ...(p.subscriptionCode ? { billingSubscriptionCode: p.subscriptionCode } : {}),
+      ...(p.subscriptionCode
+        ? { billingSubscriptionCode: p.subscriptionCode }
+        : supersede
+          ? { billingSubscriptionCode: null }
+          : {}),
+      // The old subscription's token must not linger against the new plan.
+      ...(supersede ? { billingEmailToken: null } : {}),
       // A new paid activation clears any earlier cancellation.
       cancelAtPeriodEnd: false,
       subscriptionCancelledAt: null,
@@ -439,7 +476,29 @@ async function activatePlan(p: ActivateParams): Promise<boolean> {
     if (isUniqueViolation(err)) return false;
     throw err;
   }
+
+  if (supersede) await disableSupersededSubscription(p.businessId, supersede);
   return true;
+}
+
+// Best effort and never throws: the customer has already paid and the plan is
+// active, so a Paystack outage must not fail the activation. A failure is
+// logged loudly because the old subscription then needs cancelling by hand.
+async function disableSupersededSubscription(
+  businessId: string,
+  old: { code: string; token: string | null },
+): Promise<void> {
+  try {
+    const token = old.token ?? (await fetchSubscriptionEmailToken(old.code));
+    if (!token) throw new Error("no email token available for the subscription");
+    await disableSubscription(old.code, token);
+    logger.info({ businessId, subscriptionCode: old.code }, "Disabled superseded Paystack subscription");
+  } catch (err) {
+    logger.error(
+      { err, businessId, subscriptionCode: old.code },
+      "SUPERSEDED_SUBSCRIPTION_NOT_DISABLED: cancel this Paystack subscription manually or the customer is billed twice",
+    );
+  }
 }
 
 // ─── Subscription lifecycle (Paystack webhooks) ──────────────────────────────

@@ -11,6 +11,8 @@ const mockDb: Record<string, any> = {
 // activatePlan runs its dedupe insert + business update in one transaction.
 // These tests exercise the route logic, so the transaction just runs the
 // callback against the same mocks (rollback is covered in the lifecycle tests).
+// activatePlan reads the business first, to spot a subscription being replaced.
+mockDb.query = { businessesTable: { findFirst: vi.fn(async () => undefined) } };
 mockDb.transaction = vi.fn(async (fn: (tx: typeof mockDb) => Promise<unknown>) =>
   fn(mockDb),
 );
