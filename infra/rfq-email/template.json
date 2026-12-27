@@ -39,6 +39,15 @@
       "Type": "Number",
       "Default": 90,
       "MinValue": 14
+    },
+    "EnableGuardDuty": {
+      "Type": "String",
+      "Default": "true",
+      "AllowedValues": [
+        "true",
+        "false"
+      ],
+      "Description": "Enable S3 attachment malware scanning. Set false only for an ingestion pilot; attachment downloads remain blocked until a clean scan is available."
     }
   },
   "Resources": {
@@ -475,9 +484,17 @@
       "DependsOn": [
         "RawPolicy",
         "TopicPolicy",
-        "Subscription",
-        "AttachmentScan"
-      ]
+        "Subscription"
+      ],
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Receive only the dedicated inbound domain; optional scanning must not prevent a disabled receipt rule from being provisioned.",
+          "must": [
+            "Receipt rule remains disabled until API, DNS and tenant routing are ready.",
+            "When scanning is disabled, all unscanned attachment downloads must remain blocked."
+          ]
+        }
+      }
     },
     "DeadLetterAlarm": {
       "Type": "AWS::CloudWatch::Alarm",
@@ -598,6 +615,16 @@
             }
           }
         ]
+      },
+      "Condition": "UseGuardDuty",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Least-privilege service role for attachment scanning; created only with scanning plan.",
+          "must": [
+            "Both scan resources use UseGuardDuty.",
+            "Never allow downloads without a clean verdict."
+          ]
+        }
       }
     },
     "AttachmentScan": {
@@ -621,6 +648,16 @@
             "Status": "ENABLED"
           }
         }
+      },
+      "Condition": "UseGuardDuty",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Scans extracted attachments and tags verdicts for the authenticated download API.",
+          "must": [
+            "Both scan resources use UseGuardDuty.",
+            "Never allow downloads without a clean verdict."
+          ]
+        }
       }
     }
   },
@@ -639,6 +676,16 @@
       "Value": {
         "Ref": "RawMail"
       }
+    }
+  },
+  "Conditions": {
+    "UseGuardDuty": {
+      "Fn::Equals": [
+        {
+          "Ref": "EnableGuardDuty"
+        },
+        "true"
+      ]
     }
   }
 }
