@@ -4,12 +4,20 @@ import { and, desc, eq, gt } from "drizzle-orm";
 import { z } from "zod";
 import { db, quoteEventsTable, quoteLineItemsTable, quoteRequestsTable, quoteRevisionsTable, quotesTable, customersTable } from "@workspace/db";
 import { requireAuth, requireMinimumRole } from "../lib/auth";
-import { generateId } from "../lib/id";
-import { businessesTable } from "@workspace/db";
-import { sendQuotationEmail } from "../lib/email";
+import { generateId, generateTrackingId, resolveTrackingPrefix } from "../lib/id";
+import { businessesTable, invoicesTable, ordersTable, trackingEventsTable, usersTable } from "@workspace/db";
+import { sendInvoiceEmail, sendQuotationEmail } from "../lib/email";
 import { auditLogsTable } from "@workspace/db";
 
 const router = Router();
+const documentFields = z.object({
+  companyName: z.string().optional(), email: z.string().optional(), origin: z.string().optional(),
+  destination: z.string().optional(), transportMode: z.string().optional(), cargoType: z.string().optional(),
+  incoterm: z.string().optional(),
+});
+function quotationDetails(snapshot: unknown) {
+  return documentFields.safeParse((snapshot as { shipmentDetails?: unknown } | undefined)?.shipmentDetails ?? {}).data ?? {};
+}
 const CreateRequest = z.object({ customerId: z.string().optional(), subject: z.string().max(300).optional(), originalBody: z.string().max(100_000).optional(), source: z.enum(["manual", "email", "website"]).default("manual"), extractedData: z.record(z.string(), z.unknown()).default({}), missingInformation: z.array(z.string()).default([]) });
 const CreateQuote = z.object({ requestId: z.string(), customerId: z.string(), shipmentDetails: z.record(z.string(), z.string().max(10000)).default({}), currency: z.literal("ZAR").default("ZAR"), validUntil: z.coerce.date().optional(), terms: z.string().max(10_000).optional(), estimatedCost: z.coerce.number().nonnegative().default(0), items: z.array(z.object({ description: z.string().trim().min(1).max(500), quantity: z.coerce.number().positive().max(1000000).default(1), unitPrice: z.coerce.number().nonnegative().max(100000000), category: z.string().max(80).default("freight") })).min(1).max(200) });
 
@@ -150,7 +158,7 @@ router.post("/quotes/:id/archive", requireAuth, requireMinimumRole("admin"), asy
     const [quote] = await tx.select().from(quotesTable).where(and(eq(quotesTable.id, String(req.params.id)), eq(quotesTable.businessId, businessId))).for("update");
     if (!quote) return { status: 404, error: "Quotation not found" };
     if (quote.status === "archived") return { status: 200, archived: true };
-    if (!["draft", "rejected", "expired", "changes_requested"].includes(quote.status)) return { status: 409, error: "Only unissued drafts, declined, expired or revision-requested quotations can be archived" };
+    if (!["draft", "sent", "rejected", "expired", "changes_requested"].includes(quote.status)) return { status: 409, error: "Accepted or converted quotations must be retained." };
     await tx.update(quotesTable).set({status:"archived",acceptanceTokenHash:null,acceptanceTokenExpiresAt:null,updatedAt:new Date()}).where(eq(quotesTable.id,quote.id));
     await tx.insert(quoteEventsTable).values({id:generateId(),businessId,quoteId:quote.id,type:"archived",actorId:(req as any).userId,metadata:{previousStatus:quote.status}});
     return { status: 200, archived: true };
@@ -169,6 +177,9 @@ router.post("/quotes/:id/send", requireAuth, requireMinimumRole("admin"), async 
     const customer = await tx.query.customersTable.findFirst({ where: and(eq(customersTable.id, quote.customerId), eq(customersTable.businessId, businessId)) });
     const business = await tx.query.businessesTable.findFirst({ where: eq(businessesTable.id, businessId) });
     if (!customer?.email || !business) return { status: 422, error: "A client email and workspace are required" };
+    const revision = await tx.query.quoteRevisionsTable.findFirst({ where: and(eq(quoteRevisionsTable.quoteId, quote.id), eq(quoteRevisionsTable.version, quote.version)), orderBy: desc(quoteRevisionsTable.createdAt) });
+    const recipient = z.string().trim().email().safeParse(quotationDetails(revision?.snapshot).email?.trim() || customer.email);
+    if (!recipient.success) return { status: 422, error: "Enter a valid quotation recipient email." };
     const items = await tx.select().from(quoteLineItemsTable).where(eq(quoteLineItemsTable.quoteId, quote.id));
     if (!items.length || Number(quote.total) <= 0) return { status: 422, error: "Add priced charges before sending" };
     const token = crypto.randomBytes(32).toString("base64url");
@@ -185,7 +196,7 @@ router.post("/quotes/:id/send", requireAuth, requireMinimumRole("admin"), async 
     const escapeHtml = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
     const html = `<p>Hello ${escapeHtml(customer.fullName)},</p><p>${escapeHtml(business.name)} prepared freight quotation ${escapeHtml(quote.reference)} for you.</p><p><a href="${escapeHtml(link)}">View your quotation</a></p><p>You can review the charges and accept or decline online.</p>`;
     const delivery = await sendQuotationEmail({ businessId, businessName: business.name,
-      replyToEmail: business.supportEmail, recipient: customer.email, subject, text, html });
+      replyToEmail: business.supportEmail, recipient: recipient.data, subject, text, html });
     if (delivery.configurationMissing) return { status: 503, error: "Quotation delivery is unavailable because outbound email is not configured. Your quotation is saved and can be sent once email is set up." };
     if (!delivery.success) return { status: 502, error: "The email provider could not deliver this quotation. Your quotation is saved. Verify the client email address and try again." };
     await tx.update(quotesTable).set({ status: "sent", updatedAt: new Date(),
@@ -202,20 +213,95 @@ router.get("/public/quotes/:id/:token", async (req, res) => {
   const quote = await db.query.quotesTable.findFirst({ where: and(eq(quotesTable.id, String(req.params.id)), eq(quotesTable.acceptanceTokenHash, hash)) });
   if (!quote || !quote.acceptanceTokenExpiresAt || quote.acceptanceTokenExpiresAt < new Date()) { res.status(404).json({ error: "Quote link expired or invalid" }); return; }
   const items = await db.select({ description: quoteLineItemsTable.description, quantity: quoteLineItemsTable.quantity, unitPrice: quoteLineItemsTable.unitPrice, amount: quoteLineItemsTable.amount }).from(quoteLineItemsTable).where(eq(quoteLineItemsTable.quoteId, quote.id));
-  res.set("Cache-Control", "no-store").json({ id: quote.id, reference: quote.reference, status: quote.status, total: quote.total, currency: quote.currency, validUntil: quote.validUntil, terms: quote.terms, items });
+  const [revision, business, customer] = await Promise.all([
+    db.query.quoteRevisionsTable.findFirst({ where: and(eq(quoteRevisionsTable.quoteId, quote.id), eq(quoteRevisionsTable.version, quote.version)), orderBy: desc(quoteRevisionsTable.createdAt) }),
+    db.query.businessesTable.findFirst({ where: eq(businessesTable.id, quote.businessId) }),
+    db.query.customersTable.findFirst({ where: and(eq(customersTable.id, quote.customerId), eq(customersTable.businessId, quote.businessId)) }),
+  ]);
+  const details = quotationDetails(revision?.snapshot);
+  res.set("Cache-Control", "no-store").json({
+    id: quote.id, reference: quote.reference, status: quote.status, total: quote.total, currency: quote.currency,
+    validUntil: quote.validUntil, terms: quote.terms, items,
+    details: { ...details, companyName: details.companyName || customer?.companyName || customer?.fullName, email: details.email || customer?.email },
+    business: business && { name: business.name, logo: business.businessLogoUrl, location: business.location, phone: business.phone, email: business.supportEmail },
+  });
 });
 
 router.post("/public/quotes/:id/:token/decision", async (req, res) => {
   const decision = z.enum(["accepted", "changes_requested", "rejected"]).safeParse(req.body?.decision);
   if (!decision.success) { res.status(400).json({ error: "Decision must be accepted, changes_requested, or rejected" }); return; }
   const hash = crypto.createHash("sha256").update(String(req.params.token)).digest("hex");
-  const quote = await db.transaction(async tx => {
+  const result = await db.transaction(async tx => {
     const [updated] = await tx.update(quotesTable).set({ status: decision.data, acceptedAt: decision.data === "accepted" ? new Date() : null, updatedAt: new Date() }).where(and(eq(quotesTable.id, String(req.params.id)), eq(quotesTable.acceptanceTokenHash, hash), eq(quotesTable.status, "sent"), gt(quotesTable.acceptanceTokenExpiresAt, new Date()))).returning();
     if (updated) await tx.insert(quoteEventsTable).values({ id: generateId(), quoteId: updated.id, businessId: updated.businessId, type: decision.data, metadata: { message: typeof req.body?.message === "string" ? req.body.message.slice(0, 10000) : null } });
-    return updated;
+    if (!updated) return null;
+    if (decision.data !== "accepted") return { quote: updated };
+    const businessId = updated.businessId;
+    const [customer, business, revision, owners] = await Promise.all([
+      tx.query.customersTable.findFirst({ where: and(eq(customersTable.id, updated.customerId), eq(customersTable.businessId, businessId)) }),
+      tx.query.businessesTable.findFirst({ where: eq(businessesTable.id, businessId) }),
+      tx.query.quoteRevisionsTable.findFirst({ where: and(eq(quoteRevisionsTable.quoteId, updated.id), eq(quoteRevisionsTable.version, updated.version)), orderBy: desc(quoteRevisionsTable.createdAt) }),
+      tx.select({ email: usersTable.email }).from(usersTable).where(and(eq(usersTable.businessId, businessId), eq(usersTable.role, "owner"))),
+    ]);
+    if (!customer || !business) throw new Error("Quotation workspace or client is unavailable");
+    const fields = quotationDetails(revision?.snapshot);
+    const orderId = generateId();
+    const invoiceId = generateId();
+    const invoiceNumber = `INV-${invoiceId.slice(0, 14).toUpperCase()}`;
+    const trackingId = generateTrackingId(resolveTrackingPrefix(business.trackingIdPrefix, business.name));
+    const now = new Date();
+    await tx.insert(ordersTable).values({
+      id: orderId, businessId, customerId: customer.id, invoiceId, trackingId, orderReference: updated.reference,
+      jobNumber: `JOB-${orderId.slice(0, 14).toUpperCase()}`, origin: fields.origin, destination: fields.destination, cargoType: fields.cargoType,
+      transportMode: fields.transportMode, currentStatus: "ORDER_CONFIRMED", billingStatus: "INVOICED",
+    });
+    await tx.insert(trackingEventsTable).values({ id: generateId(), orderId, status: "ORDER_CONFIRMED", message: "Quotation accepted" });
+    await tx.insert(invoicesTable).values({
+      id: invoiceId, businessId, customerId: customer.id, orderId, invoiceNumber, subtotal: updated.subtotal,
+      total: updated.total, currency: updated.currency, status: "draft",
+    });
+    await tx.insert(quoteEventsTable).values({
+      id: generateId(), quoteId: updated.id, businessId, type: "invoice_created", metadata: { invoiceId, orderId },
+    });
+    return { quote: updated, workflow: { invoiceId, invoiceNumber, orderId, trackingId, now, fields, business, customer, owners } };
   });
-  if (!quote) { res.status(409).json({ error: "Quote is no longer available for a decision" }); return; }
-  res.json({ status: quote.status });
+  if (!result) { res.status(409).json({ error: "Quote is no longer available for a decision" }); return; }
+  if (result.workflow) {
+    const { invoiceId, invoiceNumber, orderId, trackingId, now, fields, business, customer, owners } = result.workflow;
+    const { quote } = result;
+    try {
+      const billingReady = Boolean((business.invoiceLegalName || business.name).trim() && (business.invoiceAddress || business.location)?.trim());
+      const delivery = billingReady ? await sendInvoiceEmail({
+        businessId: business.id, senderBusinessName: business.name, customerEmail: fields.email?.trim() || customer.email,
+        customerName: customer.fullName, customerAddress: customer.address, customerPhone: customer.phone,
+        invoiceNumber, createdAt: now, dueDate: now, description: fields.cargoType || `Freight services · ${quote.reference}`,
+        serviceDetails: "", quantity: 1, subtotal: Number(quote.subtotal), additionalCharges: Number(quote.total) - Number(quote.subtotal),
+        total: Number(quote.total), currency: quote.currency, businessName: business.invoiceLegalName || business.name,
+        supportEmail: business.invoiceEmail || business.supportEmail || "", businessPhone: business.invoicePhone || business.phone,
+        businessAddress: business.invoiceAddress || business.location, logoUrl: business.businessLogoUrl || business.invoiceLogoUrl,
+        companyRegistration: business.invoiceRegistrationNumber || undefined, taxNumber: business.invoiceTaxNumber,
+        paymentDetails: business.invoicePaymentDetails, paymentTerms: business.invoicePaymentTerms,
+        footerNote: business.invoiceFooterNote, trackingId, orderReference: quote.reference,
+        origin: fields.origin, destination: fields.destination, transportMode: fields.transportMode,
+      }) : { success: false };
+      if (delivery.success) {
+        const sentAt = new Date();
+        await db.transaction(async tx => {
+          await tx.update(invoicesTable).set({ status: "sent", sentAt, updatedAt: sentAt }).where(and(eq(invoicesTable.id, invoiceId), eq(invoicesTable.businessId, business.id), eq(invoicesTable.status, "draft")));
+          await tx.update(ordersTable).set({ billingStatus: "AWAITING_PAYMENT", updatedAt: sentAt }).where(and(eq(ordersTable.id, orderId), eq(ordersTable.businessId, business.id), eq(ordersTable.billingStatus, "INVOICED")));
+        });
+      }
+      const message = `Quotation ${quote.reference} was accepted. Shipment ${trackingId} and invoice ${invoiceNumber} were created. ${delivery.success ? "The invoice was emailed to the client." : "The invoice remains a draft. Review the billing details in Finance and send it to the client."} Review the shipment and complete any missing operational details.`;
+      await Promise.all(owners.map(owner => sendQuotationEmail({
+        businessId: business.id, businessName: business.name, recipient: owner.email,
+        subject: `Quotation accepted · ${quote.reference}`, text: message,
+        html: `<p>${message.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</p>`,
+      })));
+    } catch (err) {
+      req.log.error({ err, invoiceId }, "Accepted quotation follow-up failed");
+    }
+  }
+  res.json({ status: result.quote.status });
 });
 
 export default router;

@@ -23,7 +23,7 @@ import { Input } from "@/components/ui/input";
 import { CustomerSearch } from "@/components/customer-search";
 import { RfqCustomerReview } from "@/components/rfq-customer-review";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
-import { Reply, Trash2, Archive } from "lucide-react";
+import { Reply, Trash2 } from "lucide-react";
 
 type Quote = {
   id: string;
@@ -59,8 +59,10 @@ const quotationFilters = [
   { value: "all", label: "All" },
   { value: "open", label: "Open" },
   { value: "closed", label: "Closed" },
+  { value: "archived", label: "Archived" },
 ] as const;
-const closedStatuses = new Set(["accepted", "rejected", "expired", "converted", "archived"]);
+const closedStatuses = new Set(["accepted", "rejected", "expired", "converted"]);
+const removableStatuses = new Set(["draft", "sent", "rejected", "expired", "changes_requested"]);
 
 export default function QuotesPage() {
   const { user } = useAuth();
@@ -88,11 +90,12 @@ export default function QuotesPage() {
   const [filter, setFilter] = useState<(typeof quotationFilters)[number]["value"]>("all");
   const allQuotes = quotes.data?.data ?? [];
   const linkedRequests = new Set(allQuotes.map(quote => quote.requestId));
-  const visibleRequests = filter === "closed" || !quotes.isSuccess
+  const visibleRequests = (filter !== "all" && filter !== "open") || !quotes.isSuccess
     ? []
     : (requests.data?.data ?? []).filter(request => !linkedRequests.has(request.id));
   const visibleQuotes = allQuotes.filter(quote =>
-    filter === "all" || (filter === "closed") === closedStatuses.has(quote.status),
+    filter === "archived" ? quote.status === "archived"
+      : quote.status !== "archived" && (filter === "all" || (filter === "closed") === closedStatuses.has(quote.status)),
   );
   const [selected, setSelected] = useState<Quote | null>(null);
   const [startEditing, setStartEditing] = useState(false);
@@ -172,7 +175,7 @@ export default function QuotesPage() {
               <div className="flex items-center justify-between gap-3 pt-3"><Button variant="ghost" onClick={()=>setCreating(false)}>Cancel</Button><Button variant="secondary" asChild><Link href="/customers">Add customer in Clients</Link></Button></div>
             </DialogContent>
           </Dialog>
-          <Dialog open={!!archiveTarget} onOpenChange={value=>{if(!value&&!archiving)setArchiveTarget(null)}}><DialogContent><DialogHeader><DialogTitle>Archive quotation?</DialogTitle><DialogDescription>The quotation and its history will be retained. Any customer access link will be revoked.</DialogDescription></DialogHeader>{archiveError&&<p role="alert">{archiveError}</p>}<div className="flex justify-end gap-2"><Button variant="ghost" disabled={archiving} onClick={()=>setArchiveTarget(null)}>Cancel</Button><Button disabled={archiving} onClick={async()=>{if(!archiveTarget)return;setArchiving(true);setArchiveError("");try{await apiFetch(`/api/quotes/${archiveTarget.id}/archive`,{method:"POST"});await quotes.refetch();setArchiveTarget(null)}catch(e){setArchiveError(e instanceof Error?e.message:"Unable to archive quotation")}finally{setArchiving(false)}}}>{archiving?"Archiving…":"Archive quotation"}</Button></div></DialogContent></Dialog>
+          <Dialog open={!!archiveTarget} onOpenChange={value=>{if(!value&&!archiving)setArchiveTarget(null)}}><DialogContent><DialogHeader><DialogTitle>Delete quotation?</DialogTitle><DialogDescription>This moves the quotation to Archived and disables its client link. Its history is retained.</DialogDescription></DialogHeader>{archiveError&&<p role="alert">{archiveError}</p>}<div className="flex justify-end gap-2"><Button variant="ghost" disabled={archiving} onClick={()=>setArchiveTarget(null)}>Cancel</Button><Button variant="destructive" disabled={archiving} onClick={async()=>{if(!archiveTarget)return;setArchiving(true);setArchiveError("");try{await apiFetch(`/api/quotes/${archiveTarget.id}/archive`,{method:"POST"});await quotes.refetch();setArchiveTarget(null);setNotice("Quotation moved to Archived")}catch(e){setArchiveError(e instanceof Error?e.message:"Unable to delete quotation")}finally{setArchiving(false)}}}>{archiving?"Deleting…":"Delete quotation"}</Button></div></DialogContent></Dialog>
 
         </div>
       </div>
@@ -211,11 +214,11 @@ export default function QuotesPage() {
       </div>
       <div className="min-w-0 overflow-x-auto rounded-xl bg-card">
         {visibleRequests.map(r=><div key={r.id} className="flex items-center justify-between gap-3 p-4"><div><p className="font-medium">{r.subject || "Freight enquiry"}</p><p className="text-xs text-muted-foreground">Received RFQ · {r.source === "manual" ? "Entered by operator" : r.source}</p></div><Button onClick={()=>{setActiveRfq(r);setRfqCustomer(null)}}>Review RFQ</Button></div>)}
-        {quotes.isError || (filter !== "closed" && requests.isError) ? (
+        {quotes.isError || ((filter === "all" || filter === "open") && requests.isError) ? (
           <p role="alert" className="p-4 text-sm text-muted-foreground">Some quotation activity could not be loaded.</p>
-        ) : quotes.isSuccess && (filter === "closed" || requests.isSuccess) && !visibleQuotes.length && !visibleRequests.length ? (
+        ) : quotes.isSuccess && (filter === "closed" || filter === "archived" || requests.isSuccess) && !visibleQuotes.length && !visibleRequests.length ? (
           <p role="status" className="p-6 text-center text-sm text-muted-foreground">
-            {filter === "closed" ? "No closed quotations." : "No open RFQs or quotations."}
+            {filter === "archived" ? "No archived quotations." : filter === "closed" ? "No closed quotations." : "No open RFQs or quotations."}
           </p>
         ) : null}
         {(quotes.isLoading || visibleQuotes.length > 0) && (
@@ -261,10 +264,15 @@ export default function QuotesPage() {
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild><button type="button" aria-label={`Actions for ${name(q.customerId)}`} className="flex h-10 w-10 items-center justify-center rounded-lg bg-transparent text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><MoreHorizontal className="h-4 w-4" /></button></DropdownMenuTrigger>
                     <DropdownMenuContent align="end" sideOffset={6} className="w-56 rounded-xl border-0 bg-popover p-1.5 shadow-lg">
-                      <DropdownMenuItem onSelect={() => send(q.id)} className="gap-3 rounded-lg px-3 py-2.5 focus:bg-muted focus:text-foreground"><Reply className="h-4 w-4" />Reply with quotation</DropdownMenuItem>
-                      <DropdownMenuSeparator className="mx-2 bg-muted" />
-                      <DropdownMenuItem disabled className="gap-3 rounded-lg px-3 py-2.5"><Trash2 className="h-4 w-4" /><span>Delete<span className="block text-[11px] text-muted-foreground">Not connected yet</span></span></DropdownMenuItem>
-                      {(["admin","owner"].includes(user?.role || "")) && <DropdownMenuItem disabled={!["draft","rejected","expired","changes_requested"].includes(q.status)} onSelect={()=>{setArchiveError("");setArchiveTarget(q)}} className="gap-3 rounded-lg px-3 py-2.5"><Archive className="h-4 w-4" />Archive quotation</DropdownMenuItem>}
+                      <DropdownMenuItem disabled={q.status === "archived"} onSelect={() => send(q.id)} className="gap-3 rounded-lg px-3 py-2.5 focus:bg-muted focus:text-foreground"><Reply className="h-4 w-4" />Reply with quotation</DropdownMenuItem>
+                      {(["admin", "owner"].includes(user?.role || "") && removableStatuses.has(q.status)) && (
+                        <>
+                          <DropdownMenuSeparator className="mx-2 bg-muted" />
+                          <DropdownMenuItem onSelect={() => { setArchiveError(""); setArchiveTarget(q); }} className="gap-3 rounded-lg px-3 py-2.5 text-destructive">
+                            <Trash2 className="h-4 w-4" />Delete quotation
+                          </DropdownMenuItem>
+                        </>
+                      )}
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </td>

@@ -4,9 +4,18 @@ import { apiFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 
 type Quotation = {
-  reference: string; status: string; total: string; currency: string; terms: string | null;
+  reference: string; status: string; total: string; currency: string; terms: string | null; validUntil: string | null;
+  business?: { name: string; logo?: string; location?: string; phone?: string; email?: string };
+  details?: Record<string, string | undefined>;
   items: { description: string; quantity: string; unitPrice: string; amount: string }[];
 };
+
+const sections = {
+  "Prepared for": { companyName: "Client / billing party", email: "Quotation recipient email" },
+  "Shipment & routing": { origin: "Origin", destination: "Destination", transportMode: "Transport mode", cargoType: "Cargo description" },
+  "Commercial details": { validUntil: "Quotation valid until", incoterm: "Incoterm" },
+};
+const modes: Record<string, string> = { AIR: "Air freight", SEA: "Sea freight", ROAD: "Road freight" };
 
 export default function PublicQuotation() {
   const { id, token } = useParams<{ id: string; token: string }>();
@@ -17,17 +26,43 @@ export default function PublicQuotation() {
   });
   const q = quote.data;
   const status = decision.data?.status ?? q?.status;
-  return <main className="mx-auto max-w-2xl space-y-5 px-4 py-10">
+  const details = { ...q?.details, validUntil: q?.validUntil?.slice(0, 10) } as Record<string, string | undefined>;
+  const amount = (value: string) => Number(value).toLocaleString("en-ZA", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return <main className="mx-auto max-w-4xl space-y-5 px-4 py-10">
     {quote.isPending && <p role="status">Loading quotation…</p>}
     {quote.isError && <p role="alert">This quotation could not be opened. Ask your freight forwarder for a current link.</p>}
     {q && <>
-      <h1 className="text-2xl font-semibold">Freight quotation {q.reference}</h1>
-      <div className="overflow-x-auto"><table className="w-full text-sm">
-        <thead><tr className="border-b text-left"><th>Charge</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead>
-        <tbody>{q.items.map((item, i) => <tr key={i} className="border-b"><td className="py-2">{item.description}</td><td>{item.quantity}</td><td>{item.unitPrice}</td><td>{item.amount}</td></tr>)}</tbody>
-        <tfoot><tr><th colSpan={3} className="py-3 text-left">Total</th><td>{q.currency} {q.total}</td></tr></tfoot>
+      <article className="rounded-sm border border-border/60 bg-card p-4 shadow-md sm:p-9">
+      <header className="mb-8 flex flex-wrap justify-between gap-5">
+        {q.business && <address className="min-w-0 space-y-2 break-words text-sm not-italic text-muted-foreground">
+          <div className="flex items-center gap-3 font-semibold text-foreground">{q.business.logo && <img src={q.business.logo} alt="" referrerPolicy="no-referrer" className="max-h-14 max-w-28 object-contain" />}{q.business.name}</div>
+          {q.business.location && <p>{q.business.location}</p>}
+          {q.business.phone && <p>{q.business.phone}</p>}
+          {q.business.email && <p>{q.business.email}</p>}
+        </address>}
+        <div><h1 className="text-2xl font-semibold">Freight Quotation</h1><p className="text-sm text-muted-foreground">{q.reference}</p></div>
+      </header>
+      {Object.entries(sections).map(([title, fields]) => (
+        <section key={title} className="mb-7">
+          <h2 className="mb-3 text-sm font-semibold">{title}</h2>
+          <table className="w-full table-fixed text-sm"><tbody>
+            {Object.entries(fields).map(([key, label]) => (
+              <tr key={key} className="border-b border-border/50">
+                <th scope="row" className="w-2/5 py-2 pr-3 text-left text-xs font-medium text-muted-foreground">{label}</th>
+                <td className="break-words py-2">{key === "transportMode" ? modes[details[key] ?? ""] ?? details[key] ?? "Not provided" : details[key] || "Not provided"}</td>
+              </tr>
+            ))}
+          </tbody></table>
+        </section>
+      ))}
+      <h2 className="mb-3 text-sm font-semibold">Freight & charges</h2>
+      <div className="overflow-x-auto"><table className="w-full min-w-[360px] border-collapse border border-border text-sm [&_td]:p-2 [&_th]:p-2">
+        <thead className="bg-muted text-xs"><tr><th className="text-left">Charge description</th><th className="text-right">Quantity</th><th className="text-right">Unit rate ({q.currency})</th><th className="text-right">Amount</th></tr></thead>
+        <tbody>{q.items.map((item, i) => <tr key={i} className="border-b even:bg-muted/25"><td>{item.description}</td><td className="text-right">{Number(item.quantity)}</td><td className="text-right">{amount(item.unitPrice)}</td><td className="text-right">{amount(item.amount)}</td></tr>)}</tbody>
+        <tfoot className="border-t-2 bg-muted"><tr><th colSpan={3} className="text-right">Total ({q.currency})</th><td className="text-right font-bold">{amount(q.total)}</td></tr></tfoot>
       </table></div>
-      {q.terms && <p className="whitespace-pre-wrap text-sm">{q.terms}</p>}
+      {q.terms && <section className="mt-7 text-sm"><h2 className="mb-2 font-semibold">Terms, exclusions & payment conditions</h2><p className="whitespace-pre-wrap break-words">{q.terms}</p></section>}
+      </article>
       {status === "sent" ? <div className="flex flex-wrap gap-2">
         <Button disabled={decision.isPending} onClick={() => decision.mutate("accepted")}>Accept quotation</Button>
         <Button variant="outline" disabled={decision.isPending} onClick={() => decision.mutate("rejected")}>Decline quotation</Button>

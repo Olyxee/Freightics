@@ -2,8 +2,13 @@ import { describe, it, expect, vi } from "vitest";
 import express from "express";
 import request from "supertest";
 
-const mocks = vi.hoisted(() => ({ customer: vi.fn(), transaction: vi.fn() }));
-vi.mock("@workspace/db",()=>({db:{query:{customersTable:{findFirst:mocks.customer}},transaction:mocks.transaction},customersTable:{},quotesTable:{},quoteRequestsTable:{},quoteLineItemsTable:{},quoteRevisionsTable:{},quoteEventsTable:{}}));
+const mocks = vi.hoisted(() => ({ customer: vi.fn(), transaction: vi.fn(), invoiceEmail: vi.fn(), ownerEmail: vi.fn() }));
+vi.mock("@workspace/db",()=>({
+  db:{query:{customersTable:{findFirst:mocks.customer}},transaction:mocks.transaction},
+  customersTable:{},quotesTable:{},quoteRequestsTable:{},quoteLineItemsTable:{},quoteRevisionsTable:{},
+  quoteEventsTable:{},businessesTable:{},usersTable:{},ordersTable:{},invoicesTable:{},trackingEventsTable:{},
+}));
+vi.mock("../lib/email", () => ({ sendInvoiceEmail: mocks.invoiceEmail, sendQuotationEmail: mocks.ownerEmail }));
 vi.mock("../lib/auth",()=>({requireAuth:(req:any,_res:any,next:any)=>{req.businessId="workspace-a";req.userId="operator";next()},requireMinimumRole:()=> (_req:any,_res:any,next:any)=>next()}));
 import routes from "../routes/quotes";
 const app=express();app.use(express.json());app.use(routes);
@@ -29,5 +34,52 @@ describe("quotation write boundaries",()=>{
    }));
    const result=await request(app).post("/quotes/example/send");
    expect(result.status).toBe(404);expect(result.body.status).toBeUndefined();
+ });
+ it("archives an issued quotation and revokes its client link",async()=>{
+   const update = vi.fn(() => ({ where: async () => undefined }));
+   const audit = vi.fn();
+   mocks.transaction.mockImplementationOnce(run => run({
+     select: () => ({ from: () => ({ where: () => ({ for: async () => [{ id: "example", status: "sent" }] }) }) }),
+     update: () => ({ set: update }),
+     insert: () => ({ values: audit }),
+   }));
+   const result = await request(app).post("/quotes/example/archive");
+   expect(result.status).toBe(200);
+   expect(update).toHaveBeenCalledWith(expect.objectContaining({
+     status: "archived", acceptanceTokenHash: null, acceptanceTokenExpiresAt: null,
+   }));
+   expect(audit).toHaveBeenCalledWith(expect.objectContaining({ type: "archived", businessId: "workspace-a" }));
+ });
+ it.each(["accepted", "converted"])("retains %s quotations", async status => {
+   const update = vi.fn();
+   mocks.transaction.mockImplementationOnce(run => run({
+     select: () => ({ from: () => ({ where: () => ({ for: async () => [{ id: "example", status }] }) }) }),
+     update,
+   }));
+   const result = await request(app).post("/quotes/example/archive");
+   expect(result.status).toBe(409);
+   expect(update).not.toHaveBeenCalled();
+ });
+ it("creates the invoice from accepted prices and emails the client and owner", async () => {
+   const values = vi.fn(async () => undefined);
+   const update = { set: () => ({ where: () => ({ returning: async () => [{
+     id: "quote", reference: "Q-1", status: "accepted", businessId: "workspace-a", customerId: "client",
+     version: "1", subtotal: "125.00", total: "125.00", currency: "ZAR",
+   }] }) }) };
+   mocks.transaction.mockImplementationOnce(run => run({
+     update: () => update, insert: () => ({ values }),
+     select: () => ({ from: () => ({ where: async () => [{ email: "owner@example.com" }] }) }),
+     query: {
+       customersTable: { findFirst: async () => ({ id: "client", email: "client@example.com" }) },
+       businessesTable: { findFirst: async () => ({ id: "workspace-a", name: "Forwarder", invoiceLegalName: "Forwarder", invoiceAddress: "Durban" }) },
+       quoteRevisionsTable: { findFirst: async () => undefined },
+     },
+   }));
+   mocks.invoiceEmail.mockResolvedValueOnce({ success: false });
+   const result = await request(app).post("/public/quotes/quote/token/decision").send({ decision: "accepted" });
+   expect(result.body).toEqual({ status: "accepted" });
+   expect(values).toHaveBeenCalledWith(expect.objectContaining({ total: "125.00", status: "draft", customerId: "client" }));
+   expect(mocks.invoiceEmail).toHaveBeenCalledWith(expect.objectContaining({ customerEmail: "client@example.com", total: 125 }));
+   expect(mocks.ownerEmail).toHaveBeenCalledWith(expect.objectContaining({ recipient: "owner@example.com", text: expect.stringContaining("remains a draft") }));
  });
 });
