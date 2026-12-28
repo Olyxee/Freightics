@@ -1,3 +1,4 @@
+import { LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useState, useEffect } from "react";
 import { apiFetch } from "@/lib/api";
@@ -53,7 +54,7 @@ export default function QuotationWorkspace({ initial, close, startEditing = fals
       setSaved(true);
     }catch(e){setError(e instanceof Error?e.message:"Could not save quotation")}finally{setSaving(false)}
   };
-  if(loading)return <div role="status" className="p-6">Loading saved quotation…</div>;
+  if(loading)return <div role="status" aria-label="Loading saved quotation" className="grid min-h-64 place-items-center"><LoaderCircle aria-hidden="true" className="size-7 text-muted-foreground motion-safe:animate-spin" /></div>;
   if (initial.quoteId && !record) return (
     <section className="space-y-3 p-6">
       <p role="alert">{error || "The saved quotation could not be loaded."}</p>

@@ -51,7 +51,11 @@ function fallbackJobNumber(): string {
   return `JOB-${yyyy}${mm}${dd}-${suffix}`;
 }
 
-function CreateOrderDialog({ onSuccess, businessId }: { onSuccess: () => void; businessId: string }) {
+export function CreateOrderDialog({ onSuccess, businessId, trigger }: {
+  onSuccess?: () => void;
+  businessId: string;
+  trigger?: React.ReactElement;
+}) {
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(() => ({
     customerId: "",
@@ -185,7 +189,7 @@ function CreateOrderDialog({ onSuccess, businessId }: { onSuccess: () => void; b
             toast.warning("Job and invoice created, but email delivery failed. Open the invoice to resend it.");
           }
           setOpen(false);
-          onSuccess();
+          onSuccess?.();
         },
         onError: (err) => toast.error(err instanceof Error ? err.message : "Failed to create Job"),
       }
@@ -195,7 +199,7 @@ function CreateOrderDialog({ onSuccess, businessId }: { onSuccess: () => void; b
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button className="gap-2 rounded-xl"><Plus className="h-4 w-4" /> New Job</Button>
+        {trigger ?? <Button className="gap-2 rounded-xl"><Plus className="h-4 w-4" /> New Job</Button>}
       </DialogTrigger>
       <DialogContent className="max-h-[92vh] gap-0 overflow-y-auto rounded-3xl p-0 sm:max-w-[560px]">
         <DialogHeader className="space-y-0 px-7 pb-0 pt-7 text-left">

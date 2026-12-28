@@ -186,7 +186,8 @@ router.post("/quotes/:id/send", requireAuth, requireMinimumRole("admin"), async 
     const html = `<p>Hello ${escapeHtml(customer.fullName)},</p><p>${escapeHtml(business.name)} prepared freight quotation ${escapeHtml(quote.reference)} for you.</p><p><a href="${escapeHtml(link)}">View your quotation</a></p><p>You can review the charges and accept or decline online.</p>`;
     const delivery = await sendQuotationEmail({ businessId, businessName: business.name,
       replyToEmail: business.supportEmail, recipient: customer.email, subject, text, html });
-    if (!delivery.success) return { status: 502, error: "Quotation email could not be sent. Check the email provider configuration." };
+    if (delivery.configurationMissing) return { status: 503, error: "Quotation delivery is unavailable because outbound email is not configured. Your quotation is saved and can be sent once email is set up." };
+    if (!delivery.success) return { status: 502, error: "The email provider could not deliver this quotation. Your quotation is saved. Verify the client email address and try again." };
     await tx.update(quotesTable).set({ status: "sent", updatedAt: new Date(),
       acceptanceTokenHash: crypto.createHash("sha256").update(token).digest("hex"),
       acceptanceTokenExpiresAt: expiresAt }).where(eq(quotesTable.id, quote.id));

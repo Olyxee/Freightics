@@ -6,7 +6,8 @@ import { useAuth } from "@/contexts/auth-context";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
-import { Plus } from "lucide-react";
+import { Plus, UserRound } from "lucide-react";
+import { CreateOrderDialog } from "./orders";
 import { Cell, Legend, Line, LineChart, Pie, PieChart } from "recharts";
 import { useState } from "react";
 import { CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -178,12 +179,12 @@ function QuotationsChart({ businessId }: { businessId?: string | null }) {
   );
 }
 
-function RankedCard({ title, rows }: { title: string; rows: { label: string; value: string; change?: number | null }[] }) {
+function RankedCard({ title, rows, showClientIcon = false }: { title: string; showClientIcon?: boolean; rows: { label: string; value: string; change?: number | null }[] }) {
   return <Card className="rounded border border-border/70">
     <CardHeader className="p-4 pb-2"><CardTitle className="text-sm">{title}</CardTitle><p className="text-xs text-muted-foreground">Month to date vs. same period last month</p></CardHeader>
     <CardContent className="px-3 pb-3">
       {rows.length ? <dl className="text-xs">{rows.map((row, index) => (
-        <div key={index} className="grid grid-cols-[minmax(0,1fr)_auto_minmax(4.25rem,auto)] items-center gap-2 border-b border-border/40 py-1.5 last:border-0"><dt className="min-w-0 break-words"><span className="mr-2 tabular-nums text-muted-foreground">{index + 1}.</span>{row.label}</dt><dd className="shrink-0 tabular-nums">{row.value}</dd><dd className={`justify-self-end rounded px-1.5 py-0.5 text-right text-xs font-medium tabular-nums ${row.change == null || row.change === 0 ? "text-muted-foreground" : row.change > 0 ? "bg-blue-500/10 text-blue-700 dark:text-blue-300" : "bg-red-500/10 text-red-700 dark:text-red-300"}`} title={row.change == null ? "No previous-period activity" : undefined}>{row.change == null ? "—" : `${row.change > 0 ? "↑ " : row.change < 0 ? "↓ " : ""}${Math.abs(row.change).toFixed(1)}%`}</dd></div>
+        <div key={index} className="grid grid-cols-[minmax(0,1fr)_auto_minmax(4.25rem,auto)] items-center gap-2 border-b border-border/40 py-1.5 last:border-0"><dt className="flex min-w-0 items-center gap-2"><span className="tabular-nums text-muted-foreground">{index + 1}.</span>{showClientIcon && <span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground"><UserRound className="size-3.5" /></span>}<span className="min-w-0 break-words">{row.label}</span></dt><dd className="shrink-0 tabular-nums">{row.value}</dd><dd className={`justify-self-end rounded px-1.5 py-0.5 text-right text-xs font-medium tabular-nums ${row.change == null || row.change === 0 ? "text-muted-foreground" : row.change > 0 ? "bg-blue-500/10 text-blue-700 dark:text-blue-300" : "bg-red-500/10 text-red-700 dark:text-red-300"}`} title={row.change == null ? "No previous-period activity" : undefined}>{row.change == null ? "—" : `${row.change > 0 ? "↑ " : row.change < 0 ? "↓ " : ""}${Math.abs(row.change).toFixed(1)}%`}</dd></div>
       ))}</dl> : <p className="text-sm text-muted-foreground">No data yet.</p>}
     </CardContent>
   </Card>;
@@ -237,12 +238,17 @@ export default function DashboardPage() {
   const money = (value: number) => new Intl.NumberFormat("en-ZA", { style: "currency", currency: "ZAR", maximumFractionDigits: 0 }).format(value);
 
   return (
-    <div className="space-y-3 rounded-md bg-muted/55 p-3 sm:p-4">
+    <div className="space-y-3">
       <div className="flex items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Dashboard overview</h1>
         </div>
-        <Button asChild size="icon" className="rounded-xl"><Link href="/orders" aria-label="New order" title="New order"><Plus className="h-4 w-4" aria-hidden="true" /></Link></Button>
+        {user?.businessId && <CreateOrderDialog businessId={user.businessId} trigger={
+          <Button size="sm" variant="secondary" aria-label="New job" className="group h-9 min-w-9 justify-start gap-0 rounded-full px-2.5 shadow-none">
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span className="max-w-0 overflow-hidden whitespace-nowrap opacity-0 motion-safe:transition-[max-width,margin,opacity] motion-safe:duration-300 group-hover:ml-2 group-hover:max-w-40 group-hover:opacity-100 group-focus-visible:ml-2 group-focus-visible:max-w-40 group-focus-visible:opacity-100">New job</span>
+          </Button>
+        } />}
       </div>
 
       {loadingSummary ? (
@@ -271,7 +277,7 @@ export default function DashboardPage() {
             </CardContent>
           </Card>
           <QuotationsChart businessId={user?.businessId} />
-          <RankedCard title="Top clients by paid revenue" rows={summary.topClients.map(client => ({ label: client.name, value: money(client.amount), change: client.change }))} />
+          <RankedCard showClientIcon title="Top clients by paid revenue" rows={summary.topClients.map(client => ({ label: client.name, value: money(client.amount), change: client.change }))} />
           <RankedCard title="Top cargo types by jobs" rows={summary.productBreakdown.map(product => ({ label: product.name, value: String(product.orderCount), change: product.change }))} />
           <TransportModes air={summary.airOrders} sea={summary.seaOrders} />
           <div className={activityGrid}>

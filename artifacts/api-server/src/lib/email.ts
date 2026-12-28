@@ -27,7 +27,7 @@ type SendEmailRequest = EmailContext & {
   html: string;
   attachments?: { filename: string; content: Buffer }[];
 };
-type EmailResult = { success: boolean; messageId?: string; error?: string };
+type EmailResult = { success: boolean; messageId?: string; error?: string; configurationMissing?: boolean };
 
 function senderName(name?: string | null): string {
   // Display names are tenant-controlled. Keep them out of header syntax.
@@ -55,14 +55,14 @@ async function sendEmail(request: SendEmailRequest): Promise<EmailResult> {
   const resend = getResend();
   if (!resend) {
     logger.error({ businessId, emailType, recipient }, "RESEND_API_KEY is not configured; email not sent");
-    return { success: false, error: "Email provider not configured" };
+    return { success: false, error: "Email provider not configured", configurationMissing: true };
   }
   let sender: ReturnType<typeof getEmailSender>;
   try {
     sender = getEmailSender(request);
   } catch (err) {
     logger.error({ businessId, emailType, recipient }, (err as Error).message);
-    return { success: false, error: "Email sender not configured" };
+    return { success: false, error: "Email sender not configured", configurationMissing: true };
   }
   try {
     const result = await resend.emails.send({

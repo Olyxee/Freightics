@@ -6,21 +6,18 @@ import { Link } from "wouter";
 import {
   MoreHorizontal,
   Plus,
-  Settings2,
+  LoaderCircle,
   Mail,
   Copy,
   UserPlus,
   UserCheck,
   AlertTriangle,
   CheckCircle2,
-  Globe,
-  MessageCircle,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/contexts/auth-context";
 import { useBusiness } from "@/hooks/use-supabase-queries";
 import QuotationWorkspace from "./quotation-workspace";
-import { RfqIntegrations } from "@/components/rfq-integrations";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { CustomerSearch } from "@/components/customer-search";
@@ -88,7 +85,6 @@ export default function QuotesPage() {
     queryKey: ["quote-requests"],
     queryFn: () => apiFetch<{ data: Request[] }>("/api/quotes/requests"),
   });
-  const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<(typeof quotationFilters)[number]["value"]>("all");
   const allQuotes = quotes.data?.data ?? [];
   const linkedRequests = new Set(allQuotes.map(quote => quote.requestId));
@@ -146,7 +142,9 @@ export default function QuotesPage() {
     setNotice("Quotation reference copied");
   };
   if (draftCustomer) return <QuotationWorkspace key={`new-${draftCustomer.id}`} startEditing initial={{customerId:draftCustomer.id, companyName:draftCustomer.companyName || draftCustomer.fullName, name:draftCustomer.fullName, email:draftCustomer.email, phone:draftCustomer.phone, address:draftCustomer.address, currency:"ZAR"}} close={()=>setDraftCustomer(null)} />;
-  if (selected && (requests.isLoading || customers.isLoading)) return <section role="status" aria-label="Loading quotation" aria-busy="true" className="mx-auto max-w-4xl space-y-6 p-5"><span className="sr-only">Loading quotation details</span><div className="flex justify-between"><Skeleton className="h-9 w-28"/><Skeleton className="h-9 w-40"/></div><div aria-hidden="true" className="space-y-8 rounded-2xl bg-card p-8"><Skeleton className="h-14 w-36"/><Skeleton className="h-8 w-64 max-w-full"/>{[0,1,2].map(i=><div key={i} className="space-y-4"><Skeleton className="h-5 w-32"/><div className="grid grid-cols-2 gap-5">{[0,1,2,3].map(j=><div key={j} className="space-y-2"><Skeleton className="h-3 w-20"/><Skeleton className="h-9 w-full"/></div>)}</div></div>)}</div></section>;
+  if (quotes.isLoading || requests.isLoading || (selected && customers.isLoading)) {
+    return <div role="status" aria-label="Loading quotations" className="grid min-h-64 place-items-center"><LoaderCircle aria-hidden="true" className="size-7 text-muted-foreground motion-safe:animate-spin" /></div>;
+  }
   if (selected) return <QuotationWorkspace key={selected.id} startEditing={startEditing} initial={{...incoming, quoteId:selected.id, customerId:selected.customerId, subject: request ? request.subject : undefined, companyName: incoming.companyName || name(selected.customerId), currency: selected.currency}} close={() => { setSelected(null); setStartEditing(false); quotes.refetch(); requests.refetch(); }} />;
   if(activeRfq && rfqCustomer)return <QuotationWorkspace key={activeRfq.id} startEditing initial={{...activeRfq.extractedData,requestId:activeRfq.id,customerId:rfqCustomer.id,companyName:rfqCustomer.companyName || rfqCustomer.fullName,email:rfqCustomer.email}} close={()=>{setActiveRfq(null);setRfqCustomer(null);quotes.refetch();requests.refetch()}}/>;
   if(activeRfq)return <div className="space-y-4"><Button variant="ghost" onClick={()=>setActiveRfq(null)}>Back to quotations</Button><h2 className="text-xl font-semibold">{activeRfq.subject || "Freight enquiry"}</h2><RfqCustomerReview id={activeRfq.id} onLinked={customer=>{setRfqCustomer(customer);requests.refetch()}}/></div>;
@@ -158,21 +156,14 @@ export default function QuotesPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button
-            onClick={() => setOpen(!open)}
-            variant="outline"
-            size="sm"
-            className="h-9 min-h-9 rounded-full px-3"
-          >
-            <Settings2 className="h-4 w-4" />
-            Integrations
-          </Button>
-          <Button
             onClick={() => { setCustomerSearch(""); setCreating(true); }}
             size="sm"
-            className="h-9 min-h-9 rounded-full bg-zinc-100 px-3 shadow-none dark:bg-zinc-800"
+            variant="secondary"
+            aria-label="Create quotation"
+            className="group h-9 min-w-9 justify-start gap-0 rounded-full px-2.5 shadow-none"
           >
             <Plus className="h-4 w-4" />
-            New quotation
+            <span className="max-w-0 overflow-hidden whitespace-nowrap opacity-0 motion-safe:transition-[max-width,margin,opacity] motion-safe:duration-300 group-hover:ml-2 group-hover:max-w-40 group-hover:opacity-100 group-focus-visible:ml-2 group-focus-visible:max-w-40 group-focus-visible:opacity-100">Create quotation</span>
           </Button>
           <Dialog open={creating} onOpenChange={setCreating}>
             <DialogContent className="max-w-lg"><DialogHeader><DialogTitle>Select customer</DialogTitle><DialogDescription>A quotation must belong to a customer. Select their profile to prefill the quotation.</DialogDescription></DialogHeader>
@@ -181,27 +172,8 @@ export default function QuotesPage() {
               <div className="flex items-center justify-between gap-3 pt-3"><Button variant="ghost" onClick={()=>setCreating(false)}>Cancel</Button><Button variant="secondary" asChild><Link href="/customers">Add customer in Clients</Link></Button></div>
             </DialogContent>
           </Dialog>
-          <RfqIntegrations open={open} onClose={() => setOpen(false)} />
           <Dialog open={!!archiveTarget} onOpenChange={value=>{if(!value&&!archiving)setArchiveTarget(null)}}><DialogContent><DialogHeader><DialogTitle>Archive quotation?</DialogTitle><DialogDescription>The quotation and its history will be retained. Any customer access link will be revoked.</DialogDescription></DialogHeader>{archiveError&&<p role="alert">{archiveError}</p>}<div className="flex justify-end gap-2"><Button variant="ghost" disabled={archiving} onClick={()=>setArchiveTarget(null)}>Cancel</Button><Button disabled={archiving} onClick={async()=>{if(!archiveTarget)return;setArchiving(true);setArchiveError("");try{await apiFetch(`/api/quotes/${archiveTarget.id}/archive`,{method:"POST"});await quotes.refetch();setArchiveTarget(null)}catch(e){setArchiveError(e instanceof Error?e.message:"Unable to archive quotation")}finally{setArchiving(false)}}}>{archiving?"Archiving…":"Archive quotation"}</Button></div></DialogContent></Dialog>
-          {false && (
-            <div className="absolute right-28 top-12 z-20 w-64 rounded-xl border bg-popover p-2 shadow-xl">
-              <p className="px-2 py-1 text-sm font-medium">RFQ sources</p>
-              <div className="flex items-center gap-3 rounded-lg bg-muted/50 px-3 py-2">
-                <Globe className="h-4 w-4 text-foreground" />
-                <div>
-                  <p className="text-sm font-medium">Custom website</p>
-                  <p className="text-xs text-muted-foreground">
-                    Connected and active
-                  </p>
-                </div>
-                <span className="ml-auto h-2 w-2 rounded-full bg-emerald-500" />
-              </div>
-              <div className="flex items-center gap-3 px-3 py-2 opacity-45">
-                <MessageCircle className="h-4 w-4" />
-                <span className="text-sm">WhatsApp · Coming soon</span>
-              </div>
-            </div>
-          )}
+
         </div>
       </div>
 
@@ -217,9 +189,9 @@ export default function QuotesPage() {
         <section className="rounded-2xl bg-card px-5 py-12 text-center sm:py-16">
           <h2 className="text-lg font-semibold">No quotations yet</h2>
           <p className="mx-auto mt-2 max-w-sm text-sm text-muted-foreground">
-            Connect the quote request form on your existing website to receive freight enquiries here. Open Integrations to see the setup status.
+            Freight enquiries appear here when they arrive in your RFQ Inbox.
           </p>
-          <Button size="sm" className="mt-5" onClick={() => setOpen(true)}>View integrations</Button>
+          <Button asChild size="sm" className="mt-5"><Link href="/settings#rfq-inbox">Open RFQ settings</Link></Button>
           <p className="mt-5 text-sm text-muted-foreground">
             Need help connecting your website? Email <a className="underline underline-offset-2" href="mailto:info@olyxee.com">info@olyxee.com</a>
             {" or "}<a className="underline underline-offset-2" href="tel:+27712233272">call +27 71 223 3272</a>
