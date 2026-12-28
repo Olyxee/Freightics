@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { LayoutGroup, motion, useReducedMotion } from "framer-motion";
+import { FaFilePdf } from "react-icons/fa6";
 import { Link, useLocation, useParams, useSearch } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -9,6 +11,7 @@ import {
   useUpdateCustomer,
 } from "@/hooks/use-supabase-queries";
 import { useAuth } from "@/contexts/auth-context";
+import { useTheme } from "@/contexts/theme-context";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -96,20 +99,28 @@ function StatusPicker({
     ? remainingLogisticsStatuses(transportMode!, currentStatus)
     : choices ? [choices.primary, ...choices.exceptions] : [];
   return (
-    <label className="block space-y-1 text-sm">
-      <span className="text-muted-foreground">Shipment milestone</span>
-      <select value={selected} onChange={event => onSelect(event.target.value)}
-        className="block h-10 w-full rounded-md border border-input bg-background px-3">
-        <option value="" disabled>Select a milestone</option>
-        {steps.map(step => <option key={step} value={step}>{getStatusVisual(step).label}</option>)}
-      </select>
-    </label>
+    <fieldset className="min-w-0">
+      <legend className="mb-2 text-xs font-medium text-muted-foreground">Shipment milestones</legend>
+      <div className="flex flex-wrap gap-2">
+        {steps.map(step => {
+          const Icon = milestoneIcon(step, transportMode ?? null);
+          return <label key={step} className="cursor-pointer">
+            <input className="peer sr-only" type="radio" name="shipment-milestone" value={step}
+              checked={selected === step} onChange={() => onSelect(step)} />
+            <span className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-sm transition-colors hover:bg-muted peer-checked:border-primary peer-checked:bg-primary/10 peer-checked:text-primary peer-focus-visible:ring-2 peer-focus-visible:ring-ring">
+              <Icon aria-hidden="true" className="size-4 shrink-0" />{getStatusVisual(step).label}
+            </span>
+          </label>;
+        })}
+      </div>
+    </fieldset>
   );
 }
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function OrderDetailPage() {
+  const reduceMotion = useReducedMotion();
   const [, navigate] = useLocation();
   const queryClient = useQueryClient();
   const { id } = useParams<{ id: string }>();
@@ -133,7 +144,6 @@ export default function OrderDetailPage() {
     status: "",
     exceptionType: "" as ShipmentExceptionType | "",
     customerExplanation: "",
-    notifyCustomer: true,
     skipReason: "",
   });
 
@@ -223,7 +233,7 @@ export default function OrderDetailPage() {
         status: statusForm.status,
         exceptionType: statusForm.exceptionType || undefined,
         message: statusForm.exceptionType ? statusForm.customerExplanation || undefined : undefined,
-        notifyCustomer: statusForm.notifyCustomer,
+        notifyCustomer: true,
         skipReason: statusForm.skipReason || undefined,
         userId: user!.id,
       },
@@ -235,12 +245,10 @@ export default function OrderDetailPage() {
             );
           } else if (data?.emailStatus === "failed") {
             toast.warning(`Status updated to "${statusForm.status}", but the status update failed to send.`);
-          } else if (!statusForm.notifyCustomer) {
-            toast.success(`Status updated to "${statusForm.status}" without notifying the customer.`);
           } else {
             toast.success(`Status updated to "${statusForm.status}". Customer will be notified.`);
           }
-          setStatusForm({ status: statusForm.status, exceptionType: "", customerExplanation: "", notifyCustomer: true, skipReason: "" });
+          setStatusForm({ status: statusForm.status, exceptionType: "", customerExplanation: "", skipReason: "" });
           refetch();
           notifications.refetch();
         },
@@ -442,14 +450,19 @@ export default function OrderDetailPage() {
       </header>
 
       <Tabs value={tab} onValueChange={goToTab} activationMode="manual">
-        <div className="overflow-x-auto border-b border-border/60">
-          <TabsList aria-label="Job sections" className="h-auto min-w-max justify-start gap-1 rounded-none bg-transparent p-0">
+        <div className="overflow-x-auto px-1 py-1">
+          <LayoutGroup id="job-sections">
+          <TabsList aria-label="Job sections" className="h-auto min-w-max justify-start gap-0.5 rounded-full bg-muted/80 p-1">
             {jobTabs.map(({ value, label, icon: Icon }) => (
-              <TabsTrigger key={value} value={value} className="gap-2 rounded-none border-b-2 border-transparent px-3 py-2.5 text-xs data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none sm:text-sm">
-                <Icon aria-hidden="true" className="size-4" />{label}
+              <TabsTrigger key={value} value={value} className="relative isolate min-h-10 gap-2 rounded-full px-3 py-2 text-xs motion-reduce:transition-none data-[state=active]:bg-transparent data-[state=active]:shadow-none sm:px-4 sm:text-sm">
+                {tab === value && <motion.span aria-hidden="true" layoutId="active-tab"
+                  transition={{ duration: reduceMotion ? 0 : 0.2, ease: "easeOut" }}
+                  className="absolute inset-0 -z-10 rounded-full bg-background shadow-sm ring-1 ring-black/5 dark:ring-white/10" />}
+                <Icon aria-hidden="true" className="size-4 shrink-0" /><span>{label}</span>
               </TabsTrigger>
             ))}
           </TabsList>
+          </LayoutGroup>
         </div>
         <TabsContent value="overview" className={jobTabContent}>
           <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,13fr)_minmax(0,7fr)]">
@@ -462,8 +475,6 @@ export default function OrderDetailPage() {
                 ) : recommendation ? <>
                 <form onSubmit={handleStatusUpdate} className="space-y-3">
                   {/* Status selection */}
-                  <details className="space-y-2">
-                    <summary className="mb-3 cursor-pointer text-sm font-medium">Change milestone or add an issue <ChevronDown className="inline size-4" /></summary>
                     <StatusPicker
                       currentStatus={order.current_status}
                       selected={statusForm.status}
@@ -476,7 +487,8 @@ export default function OrderDetailPage() {
                       </p>
                     )}
 
-                  {/* Optional exception context. */}
+                  <details className="space-y-2">
+                    <summary className="cursor-pointer text-sm font-medium">Report an issue <ChevronDown className="inline size-4" /></summary>
                   <div className="space-y-1.5">
                     <Label className="text-xs font-normal text-muted-foreground">Issue / Reason <span className="text-muted-foreground/60">(optional)</span></Label>
                     <select
@@ -510,20 +522,14 @@ export default function OrderDetailPage() {
                     </div>
                   )}
 
+                  </details>
+
                   {skipsMultipleStages && (
                     <div className="space-y-1.5">
                       <Label className="text-xs font-normal text-muted-foreground">Reason for skipping <span className="text-muted-foreground/60">(optional)</span></Label>
                       <Input value={statusForm.skipReason} onChange={e => setStatusForm(f => ({ ...f, skipReason: e.target.value }))} maxLength={500} placeholder="For the internal audit trail" />
                     </div>
                   )}
-
-
-                  </details>
-
-                  <label className="flex items-center gap-2 text-sm">
-                    <input type="checkbox" checked={statusForm.notifyCustomer} onChange={e => setStatusForm(f => ({ ...f, notifyCustomer: e.target.checked }))} />
-                    Notify client
-                  </label>
 
                   {/* Submit */}
                   <Button
@@ -563,9 +569,7 @@ export default function OrderDetailPage() {
           <div className="grid items-start gap-4 lg:grid-cols-2">
             {shipment}
             <JobPanel title="Shipment pieces" icon={Boxes}>
-              {order.shipment_boxes?.length ? <ul className="divide-y divide-border/60 text-sm">{order.shipment_boxes.map((box, index) => (
-                <li key={index} className="flex flex-wrap justify-between gap-2 py-2"><span>Piece {index + 1}</span><span className="text-muted-foreground">{box.weightKg} kg{box.lengthCm && box.widthCm && box.heightCm ? ` · ${box.lengthCm} × ${box.widthCm} × ${box.heightCm} cm` : ""}</span></li>
-              ))}</ul> : <p className="text-sm text-muted-foreground">No individual pieces recorded.</p>}
+              <ShipmentPieces boxes={order.shipment_boxes} />
             </JobPanel>
             {tracking}
             <JobPanel title="Freightics tracking" icon={MapPin}>
@@ -745,6 +749,34 @@ function milestoneIcon(stage: string, mode: string | null) {
           : status.includes("PAYMENT") ? CreditCard : status.includes("CONFIRMED") ? ClipboardCheck : getStatusVisual(stage).icon;
 }
 
+function ShipmentPieces({ boxes }: { boxes: { weightKg: number; lengthCm?: number; widthCm?: number; heightCm?: number }[] | null }) {
+  const { businessName, logoUrl } = useTheme();
+  if (!boxes?.length) return <p className="text-sm text-muted-foreground">No individual pieces recorded.</p>;
+
+  return <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,9rem),1fr))] gap-3">
+    {boxes.map((box, index) => (
+      <li key={index} className="min-w-0 rounded-lg bg-muted/40 px-2 py-3 text-center">
+        <div aria-hidden="true" className="relative mx-auto mb-2 h-24 w-32">
+          <div className="absolute inset-x-2 top-1 h-6 bg-gradient-to-b from-[#efd0a1] to-[#c99a65] [clip-path:polygon(15%_0,85%_0,100%_100%,0_100%)]" />
+          <div className="absolute inset-x-2 bottom-1 top-7 rounded-b-sm border border-[#a67343] shadow-sm [background:repeating-linear-gradient(90deg,transparent_0_2px,#65401d10_2px_3px),linear-gradient(180deg,#dbb487,#c29868)]" />
+          <div className="absolute left-1/2 top-1 h-6 w-5 -translate-x-1/2 bg-[#f1d8a9]/80 [clip-path:polygon(12%_0,88%_0,100%_100%,0_100%)]" />
+          <div className="absolute left-1/2 top-7 h-2.5 w-5 -translate-x-1/2 rounded-b-sm bg-[#e5c58e]/90" />
+          <div className="absolute right-4 top-2 w-9 skew-x-[16deg] rounded-[1px] bg-[#fff9ee] px-0.5 py-px text-left text-[5px] font-semibold leading-[1.1] text-[#503923] shadow-sm">
+            <span className="block">PCS {index + 1}/{boxes.length}</span>
+            <span className="block">{box.weightKg} kg</span>
+          </div>
+          <div className="absolute inset-x-4 bottom-2 flex h-11 items-center justify-center gap-1.5 text-[#342212]">
+            {logoUrl && <img src={logoUrl} alt="" loading="lazy" className="size-6 shrink-0 object-contain mix-blend-multiply" />}
+            <span className="line-clamp-2 min-w-0 break-words text-[10px] font-semibold leading-tight">{businessName}</span>
+          </div>
+        </div>
+        <p className="text-sm font-medium">Piece {index + 1} <span className="font-normal text-muted-foreground">· {box.weightKg} kg</span></p>
+        {box.lengthCm && box.widthCm && box.heightCm ? <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">{box.lengthCm} × {box.widthCm} × {box.heightCm} cm</p> : null}
+      </li>
+    ))}
+  </ul>;
+}
+
 function JobTimeline({ events, mode, title }: { events: JobEvent[]; mode: string | null; title: string }) {
   return <JobPanel title={title} icon={History}>
     {!events.length ? <p className="text-sm text-muted-foreground">No shipment events recorded.</p> :
@@ -791,7 +823,7 @@ function JobDocuments({ id, isOwner }: { id: string; isOwner: boolean }) {
   });
   const data = documents.data;
   const records = [
-    ...(data?.invoice ? [{ label: `Invoice · ${data.invoice.invoiceNumber}`, href: `/invoices/${data.invoice.id}` }] : []),
+    ...(data?.invoice ? [{ label: `Invoice · ${data.invoice.invoiceNumber}`, href: `/invoices/${data.invoice.id}`, pdf: true }] : []),
     ...(data?.quotations.map(quote => ({ label: `Quotation · ${quote.reference}`, href: `/quotes?quotation=${encodeURIComponent(quote.id)}` })) ?? []),
   ];
 
@@ -801,11 +833,13 @@ function JobDocuments({ id, isOwner }: { id: string; isOwner: boolean }) {
     ) : <>
       {!records.length && !data.files.length && <p className="text-sm text-muted-foreground">No documents linked to this shipment.</p>}
       <ul className="divide-y divide-border/60">
-        {records.map(record => <li key={record.href}><Link href={record.href} className="flex items-center justify-between gap-2 py-3 text-sm font-medium hover:underline">
-          <span>{record.label}</span><ExternalLink className="size-4 shrink-0" />
+        {records.map(record => <li key={record.href}><Link href={record.href} className="flex items-center gap-3 py-3 text-sm font-medium hover:underline">
+          <DocumentIcon pdf={"pdf" in record} />
+          <span className="min-w-0 flex-1 break-words">{record.label}</span><ExternalLink className="size-4 shrink-0" />
         </Link></li>)}
-        {data.files.map(file => <li key={file.url}><a href={file.url} target="_blank" rel="noopener" className="flex items-center justify-between gap-2 py-3 text-sm hover:underline">
-          <span className="min-w-0 break-words">{file.name}<small className="block text-muted-foreground">Available until {displayDate(file.expiresAt, "dd MMM yyyy")}</small></span><ExternalLink className="size-4 shrink-0" />
+        {data.files.map(file => <li key={file.url}><a href={file.url} target="_blank" rel="noopener" className="flex items-center gap-3 py-3 text-sm hover:underline">
+          <DocumentIcon pdf={/\.pdf$/i.test(file.name)} />
+          <span className="min-w-0 flex-1 break-words">{file.name}<small className="block text-muted-foreground">Available until {displayDate(file.expiresAt, "dd MMM yyyy")}</small></span><ExternalLink className="size-4 shrink-0" />
         </a></li>)}
       </ul>
       {isOwner && <details className="mt-3 border-t pt-3">
@@ -818,4 +852,10 @@ function JobDocuments({ id, isOwner }: { id: string; isOwner: boolean }) {
       </details>}
     </>}
   </JobPanel>;
+}
+
+function DocumentIcon({ pdf }: { pdf: boolean }) {
+  return pdf
+    ? <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-red-500/10 text-red-700 dark:text-red-400"><FaFilePdf aria-hidden="true" className="size-5" /><span className="sr-only">PDF</span></span>
+    : <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground"><FileText className="size-5" /></span>;
 }
