@@ -3,7 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Bell, FileText, ReceiptText, Sparkles } from "lucide-react";
 import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Close as PopoverClose } from "@radix-ui/react-popover";
 import { useAuth } from "@/contexts/auth-context";
 import { apiFetch } from "@/lib/api";
 
@@ -17,7 +18,6 @@ const release = {
 
 export function useWorkspaceNotifications() {
   const { user } = useAuth();
-  const [open, setOpen] = useState(false);
   const storageKey = `freightics:notifications:${user?.businessId}:${user?.id}`;
   function readSeen() {
     try {
@@ -62,37 +62,35 @@ export function useWorkspaceNotifications() {
     try { localStorage.setItem(storageKey, JSON.stringify([...next].slice(-200))); } catch { /* Keep session state. */ }
   }
 
-  return {
-    bell: (
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
       <Button variant="ghost" size="icon" className="relative h-9 w-9 rounded-full bg-muted/60 hover:bg-muted"
         aria-label={unread ? `Notifications, ${unread} unread` : "Notifications"}
-        aria-haspopup="dialog" title="Notifications" onClick={() => setOpen(true)}>
+        title="Notifications">
         <Bell className="size-[17px]" aria-hidden="true" />
         {unread > 0 && <span aria-hidden="true" className="absolute -right-1 -top-1 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-red-600 px-1 text-[10px] font-semibold tabular-nums text-white ring-2 ring-background">{unread}</span>}
       </Button>
-    ),
-    panel: (
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent aria-describedby={undefined} className="max-h-[85dvh] w-[calc(100%-1.5rem)] max-w-md gap-3 overflow-y-auto rounded-3xl p-4">
-          <div className="flex items-center justify-between gap-2 pr-7">
-            <DialogTitle className="text-xl tracking-tight">Notifications</DialogTitle>
+      </PopoverTrigger>
+      <PopoverContent align="end" sideOffset={10} collisionPadding={12} aria-label="Notifications" className="w-[min(22rem,calc(100vw-1.5rem))] overflow-hidden rounded-xl p-0 shadow-lg motion-reduce:animate-none">
+          <div className="flex items-center justify-between gap-2 border-b px-4 py-2">
+            <h2 className="text-sm font-semibold">Notifications</h2>
             <Button size="sm" variant="ghost" disabled={!unread} onClick={() => markRead(items.map(item => item.id))}>Mark all as read</Button>
           </div>
-          {query.isError && <p role="alert" className="text-sm text-muted-foreground">Workspace notifications could not be loaded.</p>}
-          <ul className="space-y-1.5">
+          {query.isError && <p role="alert" className="px-4 py-2 text-sm text-muted-foreground">Workspace notifications could not be loaded.</p>}
+          <ul className="max-h-[min(24rem,var(--radix-popover-content-available-height))] divide-y overflow-y-auto">
             {items.map(({ id, title, detail, href, icon: Icon }) => (
               <li key={id}>
-                <Link href={href} onClick={() => { markRead([id]); setOpen(false); }}
-                  className="flex items-center gap-3 rounded-2xl bg-muted/45 p-3 transition-colors hover:bg-muted">
-                  <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-background shadow-sm"><Icon className="size-4" aria-hidden="true" /></span>
+                <PopoverClose asChild><Link href={href} onClick={() => markRead([id])}
+                  className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/60">
+                  <span className="shrink-0 text-muted-foreground"><Icon className="size-4" aria-hidden="true" /></span>
                   <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">{title}</span><span className="block break-words text-xs text-muted-foreground">{detail}</span></span>
                   {!seen.has(id) && <span className="size-2 shrink-0 rounded-full bg-blue-500"><span className="sr-only">Unread</span></span>}
-                </Link>
+                </Link></PopoverClose>
               </li>
             ))}
           </ul>
-        </DialogContent>
-      </Dialog>
-    ),
-  };
+      </PopoverContent>
+    </Popover>
+  );
 }

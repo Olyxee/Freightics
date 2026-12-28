@@ -164,6 +164,12 @@ export default function OrderDetailPage() {
   const [customerEditOpen,setCustomerEditOpen]=useState(false);
   const [customerForm,setCustomerForm]=useState({fullName:"",email:"",phone:"",companyName:"",address:""});
   const [editForm,setEditForm]=useState({orderReference:"",description:"",cargoType:"",serviceRequired:"",origin:"",destination:"",weight:"",dimensions:"",estimatedDeliveryDate:""});
+  const [pieces, setPieces] = useState<NonNullable<NonNullable<typeof order>["shipment_boxes"]>>([]);
+  const savePieces = useMutation({
+    mutationFn: () => apiFetch(`/api/orders/${id}`, { method: "PUT", body: { shipmentBoxes: pieces } }),
+    onSuccess: async () => { await refetch(); toast.success("Shipment pieces saved"); },
+    onError: (error: Error) => toast.error(error.message),
+  });
   const editOrder=useMutation({mutationFn:()=>apiFetch(`/api/orders/${id}`,{method:"PUT",body:editForm}),onSuccess:async()=>{await queryClient.invalidateQueries({queryKey:["order",id]});toast.success("Job updated");setEditOpen(false);refetch();},onError:(error:Error)=>toast.error(error.message)});
   const openOrderEdit=()=>{if(!order)return;setEditForm({orderReference:order.order_reference??"",description:order.description??"",cargoType:order.cargo_type??"",serviceRequired:order.service_required??"",origin:order.origin??"",destination:order.destination??"",weight:order.weight??"",dimensions:order.dimensions??"",estimatedDeliveryDate:order.estimated_delivery_date??""});setEditOpen(true);};
   const openCustomerEdit=()=>{if(!order?.customers)return;setCustomerForm({fullName:order.customers.full_name??"",email:order.customers.email??"",phone:order.customers.phone??"",companyName:order.customers.company_name??"",address:order.customers.address??""});setCustomerEditOpen(true);};
@@ -570,6 +576,27 @@ export default function OrderDetailPage() {
             {shipment}
             <JobPanel title="Shipment pieces" icon={Boxes}>
               <ShipmentPieces boxes={order.shipment_boxes} />
+              <details className="mt-3" onToggle={event => { if (event.currentTarget.open) setPieces(order.shipment_boxes ?? [{ weightKg: 0 }]); }}>
+                <summary className="cursor-pointer text-sm font-medium">{order.shipment_boxes?.length ? "Edit pieces" : "Add shipment pieces"}</summary>
+                <form className="mt-3 space-y-3" onSubmit={event => { event.preventDefault(); if (!savePieces.isPending) savePieces.mutate(); }}>
+                  {pieces.map((piece, index) => (
+                    <fieldset key={index} disabled={savePieces.isPending} className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      <legend className="mb-2 text-sm font-medium">Piece {index + 1}</legend>
+                      {([["weightKg", "Weight (kg)"], ["lengthCm", "Length (cm)"], ["widthCm", "Width (cm)"], ["heightCm", "Height (cm)"]] as const).map(([key, label]) => (
+                        <label key={key} className="space-y-1 text-xs">{label}<Input type="number" min="0.001" step="any" required={key === "weightKg"} value={piece[key] || ""} onChange={event => {
+                          const value = event.currentTarget.valueAsNumber;
+                          setPieces(rows => rows.map((row, i) => i === index ? { ...row, [key]: Number.isFinite(value) ? value : key === "weightKg" ? 0 : undefined } : row));
+                        }} /></label>
+                      ))}
+                      {pieces.length > 1 && <Button type="button" size="sm" variant="ghost" onClick={() => setPieces(rows => rows.filter((_, i) => i !== index))}>Remove piece</Button>}
+                    </fieldset>
+                  ))}
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" size="sm" variant="outline" disabled={pieces.length >= 200 || savePieces.isPending} onClick={() => setPieces(rows => [...rows, { weightKg: 0 }])}>Add piece</Button>
+                    <Button size="sm" disabled={!pieces.length || savePieces.isPending}>{savePieces.isPending ? "Saving…" : "Save pieces"}</Button>
+                  </div>
+                </form>
+              </details>
             </JobPanel>
             {tracking}
             <JobPanel title="Freightics tracking" icon={MapPin}>

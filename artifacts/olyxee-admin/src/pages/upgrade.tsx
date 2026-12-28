@@ -42,7 +42,6 @@ import { apiFetch, ApiError } from "@/lib/api";
 import {
   plans,
   featureFlags,
-  SCALE_BILLING_START_LABEL,
   isScaleBillingLive,
   type PlanId,
 } from "@/lib/launch";
@@ -335,9 +334,6 @@ export default function UpgradePage() {
                     <span className="text-sm text-muted-foreground">{yearly ? "/year" : "/month"}</span>
                   )}
                 </div>
-                {id === "business" && (
-                  <p className="mt-2 text-xs font-medium text-neutral-700">Billing starts {SCALE_BILLING_START_LABEL}</p>
-                )}
               </div>
 
               <p className="mt-5 text-sm font-semibold text-foreground">
@@ -391,7 +387,6 @@ export default function UpgradePage() {
                   <Button className="w-full rounded-xl" variant="outline" disabled data-testid={`button-choose-${id}`}>
                     Business checkout unavailable
                   </Button>
-                  <p className="mt-2 text-center text-xs text-muted-foreground">Available from {SCALE_BILLING_START_LABEL}</p>
                 </>
               )}
             </Card>
@@ -401,7 +396,6 @@ export default function UpgradePage() {
 
       <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 border-t border-border pt-5 text-xs text-muted-foreground">
         <span>Prices in Rand (ZAR)</span>
-        <span>{plans.business.name} billing starts {SCALE_BILLING_START_LABEL}</span>
         <span>Change or cancel any time</span>
       </div>
       </div>

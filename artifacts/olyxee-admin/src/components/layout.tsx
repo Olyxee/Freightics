@@ -4,7 +4,7 @@ import { PageTrail } from "./page-trail";
 import { Link, useLocation } from "wouter";
 import {
   LayoutDashboard, Users, Package, Wallet, FileText,
-  Menu, Moon, Sun, Settings, LogOut, User, ChevronDown,
+  Menu, Moon, Sun, Settings, LogOut, User, ChevronDown, ChevronRight, BriefcaseBusiness, CircleArrowUp,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
@@ -24,18 +24,12 @@ import { SettingsModal, SettingsModalContext, useSettingsModal } from "@/compone
 // everything account/display-related lives in one place.
 function TopUser() {
   const { user, signOut } = useAuth();
-  const { data: business } = useBusiness(user?.businessId);
   const { logoUrl, businessName } = useTheme();
   const { open: openSettings } = useSettingsModal();
   const [, setLocation] = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
   const fullName = user?.name || user?.email || "User";
   const email = user?.email ?? "";
-  // Show the plan + an Upgrade entry for anyone not on Scale. Routes to the one
-  // existing upgrade flow (no competing upgrade systems).
-  const planId = business?.plan ?? "beta";
-  const planLabel = planId === "business" ? "Business" : "Starter";
-  const showUpgrade = planId !== "business";
 
   return (
     <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
@@ -69,16 +63,9 @@ function TopUser() {
             <div className="min-w-0">
               <p className="truncate text-sm font-medium">{fullName}</p>
               {email ? <p className="truncate text-xs text-muted-foreground">{email}</p> : null}
-              <p className="mt-1 text-[11px] font-medium text-muted-foreground">{planLabel} plan</p>
             </div>
           </div>
         </div>
-        {showUpgrade ? (
-          <>
-            <DropdownMenuSeparator className="my-2" />
-            <DropdownMenuItem onClick={() => setLocation("/upgrade")} className="cursor-pointer rounded-xl px-3 py-2.5 font-medium" data-testid="link-upgrade">Upgrade to Business</DropdownMenuItem>
-          </>
-        ) : null}
         <DropdownMenuSeparator className="my-2" />
         <DropdownMenuItem onClick={() => openSettings()} className="cursor-pointer rounded-xl px-3 py-2.5" data-testid="link-settings"><Settings className="mr-2 h-4 w-4" /> Settings</DropdownMenuItem>
         <DropdownMenuItem onClick={async () => { await signOut(); setLocation("/login"); }} className="mt-1 cursor-pointer rounded-xl px-3 py-2.5 text-destructive focus:text-destructive" data-testid="button-signout"><LogOut className="mr-2 h-4 w-4" /> Sign out</DropdownMenuItem>
@@ -139,6 +126,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const notifications = useWorkspaceNotifications();
+  const { user } = useAuth();
+  const { data: business } = useBusiness(user?.businessId);
   const SidebarContent = () => (
     <div className="flex flex-col h-full bg-sidebar text-sidebar-foreground">
       {/* Logo / Brand - logo (or initial fallback) + company name, always side
@@ -183,8 +172,16 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
         ))}
       </nav>
 
-      {/* Footer - profile + plan + settings now live in the top-bar account menu. */}
       <div className="flex-shrink-0 px-5 py-2.5">
+        {business && (
+          <Link href="/upgrade" className="group mb-3 flex min-h-11 items-center gap-2.5 rounded-xl bg-sidebar-accent/50 px-2.5 py-2 text-sidebar-foreground transition-colors hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            {business.plan === "business"
+              ? <BriefcaseBusiness aria-hidden="true" className="size-4 shrink-0" />
+              : <CircleArrowUp aria-hidden="true" className="size-4 shrink-0" />}
+            <span className="flex-1 text-sm font-semibold">{business.plan === "business" ? "Business plan" : "Upgrade to Business"}</span>
+            <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-sidebar-foreground/50 motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5" />
+          </Link>
+        )}
         <div className="mb-3 flex items-center justify-between gap-2">
           <button
             type="button"
@@ -209,7 +206,6 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   return (
     <SettingsModalContext.Provider value={{ open: () => setSettingsOpen(true) }}>
     <div className="flex h-dvh bg-background">
-      {notifications.panel}
       <InstallAppPrompt />
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
       {/* Desktop Sidebar */}
@@ -231,7 +227,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
         </Sheet>
         <span className="min-w-0 flex-1 truncate text-sm font-semibold text-sidebar-foreground">{businessName}</span>
 
-        {notifications.bell}
+        {notifications}
         <TopUser />
       </div>
 
@@ -243,7 +239,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           Padding scales: tight on mobile, generous on desktop. */}
       <main className="flex-1 flex flex-col min-w-0 overflow-hidden md:mt-0 mt-12">
         <div className="hidden h-14 shrink-0 items-center justify-end gap-3 bg-background/90 px-6 backdrop-blur md:flex lg:px-8 xl:px-10">
-          {notifications.bell}
+          {notifications}
           <TopUser />
         </div>
         <div className="min-w-0 flex-1 overflow-auto">

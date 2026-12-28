@@ -28,11 +28,23 @@ export default function PublicQuotation() {
   const status = decision.data?.status ?? q?.status;
   const details = { ...q?.details, validUntil: q?.validUntil?.slice(0, 10) } as Record<string, string | undefined>;
   const amount = (value: string) => Number(value).toLocaleString("en-ZA", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  return <main className="mx-auto max-w-4xl space-y-5 px-4 py-10">
+  return <main className="mx-auto max-w-4xl space-y-2 px-4 py-4 sm:space-y-5 sm:py-10">
     {quote.isPending && <p role="status">Loading quotation…</p>}
     {quote.isError && <p role="alert">This quotation could not be opened. Ask your freight forwarder for a current link.</p>}
     {q && <>
-      <article className="rounded-sm border border-border/60 bg-card p-4 shadow-md sm:p-9">
+      <section aria-label="Quotation summary" className="mb-4 space-y-2 sm:hidden">
+        {q.business && <p className="flex items-center gap-2 break-words text-sm font-medium">{q.business.logo && <img src={q.business.logo} alt="" referrerPolicy="no-referrer" className="h-7 max-w-20 object-contain" />}{q.business.name}</p>}
+        <div><h1 className="text-xl font-semibold">Freight quotation</h1><p className="break-all text-xs text-muted-foreground">{q.reference}</p></div>
+        {(details.origin || details.destination) && <p className="break-words text-sm">{[details.origin, details.destination].filter(Boolean).join(" → ")}</p>}
+        <div className="flex flex-wrap items-baseline justify-between gap-2 border-t pt-2">
+          <p className="text-lg font-semibold tabular-nums">{q.currency} {amount(q.total)}</p>
+          {details.validUntil && <p className="text-xs text-muted-foreground">Valid until {details.validUntil}</p>}
+        </div>
+      </section>
+      <div className="group sm:contents">
+      <input type="checkbox" id="quotation-details" className="peer sr-only sm:hidden" />
+        <label htmlFor="quotation-details" className="inline-block cursor-pointer py-2 text-sm font-medium text-primary peer-focus-visible:ring-2 peer-focus-visible:ring-ring sm:hidden">View charges and terms</label>
+      <article className="hidden rounded-sm border border-border/60 bg-card p-3 peer-checked:block sm:block sm:p-9">
       <header className="mb-8 flex flex-wrap justify-between gap-5">
         {q.business && <address className="min-w-0 space-y-2 break-words text-sm not-italic text-muted-foreground">
           <div className="flex items-center gap-3 font-semibold text-foreground">{q.business.logo && <img src={q.business.logo} alt="" referrerPolicy="no-referrer" className="max-h-14 max-w-28 object-contain" />}{q.business.name}</div>
@@ -63,7 +75,8 @@ export default function PublicQuotation() {
       </table></div>
       {q.terms && <section className="mt-7 text-sm"><h2 className="mb-2 font-semibold">Terms, exclusions & payment conditions</h2><p className="whitespace-pre-wrap break-words">{q.terms}</p></section>}
       </article>
-      {status === "sent" ? <div className="flex flex-wrap gap-2">
+      </div>
+      {status === "sent" ? <div className="sticky bottom-0 grid grid-cols-2 gap-2 bg-background py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:static sm:flex sm:flex-wrap">
         <Button className="bg-blue-700 text-white hover:bg-blue-800" disabled={decision.isPending} onClick={() => decision.mutate("accepted")}>{decision.isPending && decision.variables === "accepted" ? "Accepting…" : "Accept quotation"}</Button>
         <Button variant="outline" className="border-red-300 text-red-700 hover:bg-red-50 hover:text-red-800 dark:border-red-900 dark:text-red-300 dark:hover:bg-red-950" disabled={decision.isPending} onClick={() => decision.mutate("rejected")}>{decision.isPending && decision.variables === "rejected" ? "Declining…" : "Decline quotation"}</Button>
       </div> : <p role="status">Quotation {status === "rejected" ? "declined" : status?.replaceAll("_", " ")}.</p>}

@@ -72,7 +72,7 @@ router.put("/settings/document-retention", requireAuth, requireMinimumRole("owne
 const documentFields = z.object({
   companyName: z.string().optional(), email: z.string().optional(), origin: z.string().optional(),
   destination: z.string().optional(), transportMode: z.string().optional(), cargoType: z.string().optional(),
-  incoterm: z.string().optional(),
+  incoterm: z.string().optional(), weight: z.string().optional(), dimensions: z.string().optional(), serviceRequired: z.string().optional(),
 });
 function quotationDetails(snapshot: unknown) {
   return documentFields.safeParse((snapshot as { shipmentDetails?: unknown } | undefined)?.shipmentDetails ?? {}).data ?? {};
@@ -323,6 +323,7 @@ router.post("/public/quotes/:id/:token/decision", async (req, res) => {
     await tx.insert(ordersTable).values({
       id: orderId, businessId, customerId: customer.id, trackingId, orderReference: updated.reference,
       jobNumber: `JOB-${orderId.slice(0, 14).toUpperCase()}`, origin: fields.origin, destination: fields.destination, cargoType: fields.cargoType,
+      weight: fields.weight, dimensions: fields.dimensions, serviceRequired: fields.serviceRequired,
       transportMode: fields.transportMode, currentStatus: "ORDER_CONFIRMED", billingType: deferred ? "POSTPAID" : "PREPAID",
     });
     await tx.insert(trackingEventsTable).values({ id: generateId(), orderId, status: "ORDER_CONFIRMED", message: "Quotation accepted" });
