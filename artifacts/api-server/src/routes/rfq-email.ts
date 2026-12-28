@@ -6,6 +6,7 @@ import { z } from "zod";
 import { auditLogsTable, db, inboundEmailMessagesTable, quoteRequestsTable, workspaceEmailConnectionsTable } from "@workspace/db";
 import { requireAuth } from "../lib/auth";
 import { newRfqInbox } from "../lib/rfq-email";
+import { documentExpiry, documentRetentionDays } from "../lib/document-retention";
 
 const router = Router();
 const email = z.string().email().max(254).transform(value => value.toLowerCase());
@@ -33,6 +34,9 @@ router.get("/quotes/requests/:id/attachments/:index", requireAuth, async (req, r
   const index = String(req.params.index);
   const file = /^\d+$/.test(index) ? rfq?.attachments?.[Number(index)] : undefined;
   if (!file?.storageKey || !file.storageKey.startsWith("attachments/")) { res.status(404).end(); return; }
+  if (!rfq || documentExpiry(rfq.createdAt, await documentRetentionDays(businessId)).getTime() <= Date.now()) {
+    res.status(410).json({ error: "Attachment retention period has ended" }); return;
+  }
   const Bucket = process.env.RFQ_MAIL_BUCKET;
   if (!Bucket) { res.status(503).json({ error: "Attachment storage unavailable" }); return; }
   const client = new S3Client({ region: "af-south-1" });

@@ -1,6 +1,6 @@
 import { useParams } from "wouter";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { apiFetch } from "@/lib/api";
+import { ApiError, apiFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 
 type Quotation = {
@@ -67,7 +67,9 @@ export default function PublicQuotation() {
         <Button disabled={decision.isPending} onClick={() => decision.mutate("accepted")}>Accept quotation</Button>
         <Button variant="outline" disabled={decision.isPending} onClick={() => decision.mutate("rejected")}>Decline quotation</Button>
       </div> : <p role="status">Quotation {status === "rejected" ? "declined" : status?.replaceAll("_", " ")}.</p>}
-      {decision.isError && <p role="alert">Could not record your response. Reload the quotation and try again.</p>}
+      {decision.isError && <p role="alert">{decision.error instanceof ApiError && decision.error.status === 409
+        ? "This quotation has changed or is no longer open. Reload the page to see its current status."
+        : "We couldn’t confirm your response. Try again or contact your freight forwarder."}</p>}
     </>}
   </main>;
 }

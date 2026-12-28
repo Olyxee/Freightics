@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
-import { Link, useLocation, useParams } from "wouter";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Link, useLocation, useParams, useSearch } from "wouter";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   useOrder,
-  useBusiness,
   useUpdateOrderStatus,
   useSendNotification,
   useNotificationLogs,
@@ -18,43 +17,27 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { StatusBadge } from "@/components/status-badge";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
-import {
-  ArrowLeft,
-  Copy,
-  Check,
-  Mail,
-  RefreshCw,
-  MapPin,
-  ExternalLink,
-  House,
-  PackageX,
-  ChevronDown,
-  Clock,
-  Activity,
-  Package,
-  User,
-  Send,
-  CheckCircle2,
-  Edit,
-  ReceiptText,
-  Trash2,
-  Warehouse,
+  ArrowLeft, Boxes, Check, ChevronDown, CircleCheck,
+  ClipboardCheck, Clock, Copy, CreditCard, Ellipsis, ExternalLink, FileText,
+  History, LayoutDashboard, Lock, Mail, MapPin, Package, PackageX, Pencil,
+  Plane, Plus, Receipt, Route, ScanBarcode, Send, ShieldCheck, Ship, Trash2,
+  TriangleAlert, Truck, UserRound, Warehouse,
 } from "lucide-react";
 import { EmptyState } from "@/components/page-loader";
 import { toast } from "sonner";
 import { format, isValid } from "date-fns";
-import { apiFetch } from "@/lib/api";
+import { ApiError, apiFetch } from "@/lib/api";
+import { normalizeLogisticsStatus } from "@workspace/order-statuses";
 import {
   statusChoices,
+  logisticsFlow,
+  ORDER_STATUSES,
   isTerminal,
   getStatusVisual,
   isLogisticsTerminal,
-  logisticsStatusLabel,
   nextLogisticsStatus,
   remainingLogisticsStatuses,
   TRANSPORT_MODE_LABELS,
@@ -108,133 +91,19 @@ function StatusPicker({
   onSelect: (s: string) => void;
   transportMode?: string | null;
 }) {
-  // Keep the full forward workflow available without rendering a large card
-  // for every stage. Past stages remain hidden because the API never permits a
-  // shipment to move backwards.
-  if (transportMode) {
-    const steps = remainingLogisticsStatuses(transportMode, currentStatus);
-    const recommended = nextLogisticsStatus(transportMode, currentStatus);
-    if (!recommended || steps.length === 0) return null;
-
-    return (
-      <div className="space-y-2">
-        <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Recommended next</p>
-        <div className="flex flex-wrap gap-2">
-          {steps.map((step, index) => {
-            const isSelected = selected === step;
-            const config = getStatusVisual(step);
-            return (
-              <button
-                key={step}
-                type="button"
-                onClick={() => onSelect(isSelected ? "" : step)}
-                className={`rounded-full border px-3 py-2 text-sm font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                  isSelected
-                    ? "border-foreground bg-foreground text-background"
-                    : index === 0
-                      ? `${config.border} ${config.bg} ${config.iconColor} shadow-sm ring-1 ring-current/10`
-                      : `${config.border} ${config.bg} ${config.iconColor} hover:brightness-95`
-                }`}
-              >
-                {config.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-    );
-  }
-
-  // Legacy orders without a transport mode keep their smaller branching
-  // workflow, because those statuses are not part of the Air/Sea sequence.
-  let primaryStep: string;
-  let exceptionSteps: string[];
-  let exceptionsHeading = "Exceptions";
   const choices = statusChoices(currentStatus);
-  if (!choices) return null;
-  primaryStep = choices.primary;
-  exceptionSteps = choices.exceptions;
-
-  const renderButton = (step: string, isPrimary: boolean) => {
-    const cfg = getStatusVisual(step);
-    const Icon = cfg.icon;
-    const isSelected = selected === step;
-
-    return (
-      <button
-        key={step}
-        type="button"
-        onClick={() => onSelect(isSelected ? "" : step)}
-        className={`group relative flex items-center gap-3 w-full px-4 py-3 border-2 text-left transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-          isSelected
-            ? "bg-foreground border-foreground"
-            : isPrimary
-            ? "bg-background border-foreground hover:bg-muted/40"
-            : `${cfg.bg} ${cfg.border} hover:opacity-90`
-        }`}
-      >
-        <span className={`flex h-8 w-8 items-center justify-center rounded-full flex-shrink-0 ${
-          isSelected
-            ? "bg-background/20"
-            : isPrimary
-            ? `${cfg.bg} border ${cfg.border}`
-            : "bg-white/60"
-        }`}>
-          <Icon className={`h-4 w-4 ${
-            isSelected
-              ? "text-background"
-              : cfg.iconColor
-          }`} />
-        </span>
-        <div className="flex-1 min-w-0">
-          <p className={`text-sm font-semibold ${
-            isSelected ? "text-background" : "text-foreground"
-          }`}>{cfg.label}</p>
-          {isPrimary && !isSelected && (
-            <p className="text-xs text-muted-foreground">Recommended next step</p>
-          )}
-        </div>
-        {isSelected && (
-          <Check className="h-4 w-4 text-background flex-shrink-0" />
-        )}
-      </button>
-    );
-  };
-
+  const steps = logisticsFlow(transportMode ?? "")
+    ? remainingLogisticsStatuses(transportMode!, currentStatus)
+    : choices ? [choices.primary, ...choices.exceptions] : [];
   return (
-    <div className="space-y-2">
-      {renderButton(primaryStep, true)}
-      {exceptionSteps.length > 0 && (
-        <div className="space-y-1.5">
-          <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider pt-1">
-            {exceptionsHeading}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {exceptionSteps.map((step) => {
-              const cfg = getStatusVisual(step);
-              const Icon = cfg.icon;
-              const isSelected = selected === step;
-              return (
-                <button
-                  key={step}
-                  type="button"
-                  onClick={() => onSelect(isSelected ? "" : step)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 border text-xs font-medium transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                    isSelected
-                      ? "bg-foreground text-background border-foreground"
-                      : `${cfg.bg} ${cfg.border} ${cfg.iconColor} hover:opacity-80`
-                  }`}
-                >
-                  <Icon className={`h-3.5 w-3.5 ${isSelected ? "text-background" : ""}`} />
-                  <span className={isSelected ? "text-background" : ""}>{cfg.label}</span>
-                  {isSelected && <Check className="h-3 w-3 text-background ml-0.5" />}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-    </div>
+    <label className="block space-y-1 text-sm">
+      <span className="text-muted-foreground">Shipment milestone</span>
+      <select value={selected} onChange={event => onSelect(event.target.value)}
+        className="block h-10 w-full rounded-md border border-input bg-background px-3">
+        <option value="" disabled>Select a milestone</option>
+        {steps.map(step => <option key={step} value={step}>{getStatusVisual(step).label}</option>)}
+      </select>
+    </label>
   );
 }
 
@@ -245,9 +114,17 @@ export default function OrderDetailPage() {
   const queryClient = useQueryClient();
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
-  const { data: order, isLoading, refetch } = useOrder(id);
-  const { data: business } = useBusiness(user?.businessId);
-  const { data: notificationLogs } = useNotificationLogs(id);
+  const { data: order, isLoading, error, refetch } = useOrder(id);
+  const search = useSearch();
+  const requestedTab = new URLSearchParams(search).get('tab');
+  const tab = requestedTab === "communication" ? "activity" : jobTabs.find(item => item.value === requestedTab)?.value ?? "overview";
+  const canManageBilling = user?.role === 'admin' || user?.role === 'owner';
+  const notifications = useNotificationLogs(id);
+  const finance = useQuery({
+    queryKey: ['finance', 'costs', id],
+    enabled: !!id && tab === 'financials',
+    queryFn: () => apiFetch<JobFinancials>(`/api/finance/jobs/${id}/costs`),
+  });
   const updateStatusMutation = useUpdateOrderStatus();
   const resendMutation = useSendNotification();
   const updateCustomer = useUpdateCustomer();
@@ -262,11 +139,11 @@ export default function OrderDetailPage() {
 
   useEffect(() => {
     if (!order || isLogisticsTerminal(order.current_status) || isTerminal(order.current_status)) return;
-    const recommended = order.transport_mode
-      ? nextLogisticsStatus(order.transport_mode, order.current_status)
+    const recommended = logisticsFlow(order.transport_mode ?? "")
+      ? nextLogisticsStatus(order.transport_mode ?? "", order.current_status)
       : statusChoices(order.current_status)?.primary;
     if (!recommended) return;
-    setStatusForm((current) => current.status ? current : { ...current, status: recommended });
+    setStatusForm((current) => ({ ...current, status: recommended }));
   }, [order?.current_status, order?.transport_mode]);
   const [supplierTracking, setSupplierTracking] = useState("");
   const [savingSupplierTracking, setSavingSupplierTracking] = useState(false);
@@ -284,7 +161,6 @@ export default function OrderDetailPage() {
   const deleteOrder = useMutation({ mutationFn: () => apiFetch(`/api/orders/${id}`, { method: "DELETE" }), onSuccess: async () => { await queryClient.invalidateQueries({ queryKey: ["orders"] }); toast.success("Job and its linked invoice deleted"); navigate("/orders"); }, onError: (error: Error) => toast.error(error.message) });
   const invoiceStatus = (order as (typeof order & { invoice_status?: string | null }))?.invoice_status ?? null;
   const isPostpaid = order?.billing_type === "POSTPAID";
-  const companyName = business?.name ?? "Company";
   const isDelivered = order ? isLogisticsTerminal(order.current_status) && order.current_status !== "CANCELLED" : false;
   // Billing status is tracked separately from the shipment status. Prefer the
   // stored billing_status; fall back to deriving from the invoice for legacy
@@ -299,9 +175,8 @@ export default function OrderDetailPage() {
   // POSTPAID Jobs are never gated on payment - they're invoiced after delivery.
   // PREPAID Jobs need a paid (or absent, for legacy) invoice before the shipment
   // can progress. Billing and shipment are otherwise independent.
-  const paymentConfirmed = isPostpaid || !order?.invoice_id || billingStatus === "PAID";
+  const paymentConfirmed = isPostpaid || !order?.invoice_id || invoiceStatus === "paid";
   // Supplier tracking is optional and never blocks shipment progression.
-  const shipmentUpdatesUnlocked = paymentConfirmed;
   const saveSupplierTracking = async () => {
     if (!id || !supplierTracking.trim()) return;
     setSavingSupplierTracking(true);
@@ -333,14 +208,14 @@ export default function OrderDetailPage() {
         toast.success("Draft invoice generated");
       }
       refetch();
-      window.location.href = `${import.meta.env.BASE_URL}invoices/${invoice.id}`;
+      navigate(`/invoices/${invoice.id}`);
     } catch (e) { toast.error(e instanceof Error ? e.message : "Failed to generate invoice"); }
     finally { setCreatingInvoice(false); }
   };
 
   const handleStatusUpdate = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!statusForm.status) return;
+    if (!statusForm.status || !user || updateStatusMutation.isPending) return;
     updateStatusMutation.mutate(
       {
         orderId: id!,
@@ -365,8 +240,9 @@ export default function OrderDetailPage() {
           } else {
             toast.success(`Status updated to "${statusForm.status}". Customer will be notified.`);
           }
-          setStatusForm({ status: "", exceptionType: "", customerExplanation: "", notifyCustomer: true, skipReason: "" });
+          setStatusForm({ status: statusForm.status, exceptionType: "", customerExplanation: "", notifyCustomer: true, skipReason: "" });
           refetch();
+          notifications.refetch();
         },
         onError: () => toast.error("Failed to update status"),
       }
@@ -389,6 +265,7 @@ export default function OrderDetailPage() {
             toast.success("Status update resent to customer");
           }
           refetch();
+          notifications.refetch();
         },
         onError: () => toast.error("Failed to resend status update"),
       }
@@ -397,169 +274,196 @@ export default function OrderDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="space-y-6 max-w-6xl">
-        <Skeleton className="h-10 w-48" />
-        <Skeleton className="h-24 w-full" />
-        <div className="grid gap-6 lg:grid-cols-3">
-          <div className="lg:col-span-2 space-y-6">
-            <Skeleton className="h-64 w-full" />
-            <Skeleton className="h-48 w-full" />
-          </div>
-          <div className="space-y-5">
-            <Skeleton className="h-48 w-full" />
-            <Skeleton className="h-36 w-full" />
-          </div>
+      <div role="status" aria-label="Loading job details" className="space-y-4">
+        <div aria-hidden="true" className="space-y-3 border-b pb-4">
+          <Skeleton className="h-4 w-32" />
+          <Skeleton className="h-8 w-48" />
+          <Skeleton className="h-4 w-40" />
+          <div className="flex flex-wrap gap-4">{jobTabs.slice(0, 4).map(item => <Skeleton key={item.value} className="h-4 w-16" />)}</div>
         </div>
+        <div aria-hidden="true" className="flex justify-between gap-3 overflow-hidden rounded-xl border p-4">
+          {jobTabs.map(item => <div key={item.value} className="grid min-w-16 justify-items-center gap-2"><Skeleton className="size-8 rounded-full" /><Skeleton className="h-3 w-16" /></div>)}
+        </div>
+        <Skeleton aria-hidden="true" className="h-48 w-full rounded-xl" />
       </div>
     );
   }
+
+  if (error && !order && !(error instanceof ApiError && error.status === 404)) return <EmptyState icon={<TriangleAlert className="size-8" />} title="Could not load this job" description="Check your connection and try again." action={<Button onClick={() => refetch()}>Try again</Button>} />;
 
   if (!order) {    return (
       <EmptyState
         icon={<PackageX className="h-12 w-12" />}
         title="Job not found"
-        description="This order may have been deleted or the tracking link is incorrect."
+        description="Check the job reference or return to Jobs."
         action={
-          <Link href="/orders">
-            <Button variant="outline" size="sm" className="gap-1.5">
-              <ArrowLeft className="h-4 w-4" /> Back to orders
-            </Button>
-          </Link>
+          <Button asChild variant="outline" size="sm" className="gap-1.5">
+            <Link href="/orders"><ArrowLeft className="h-4 w-4" /> Back to jobs</Link>
+          </Button>
         }
       />
     );
   }
 
-  const lastEvent = (order.tracking_events as any[])?.[0];
-  const selectedForwardIndex = order.transport_mode && statusForm.status
+
+  const events = order.tracking_events as JobEvent[];
+  const terminal = logisticsFlow(order.transport_mode ?? "") ? isLogisticsTerminal(order.current_status) : isTerminal(order.current_status);
+  const recommendation = logisticsFlow(order.transport_mode ?? "")
+    ? nextLogisticsStatus(order.transport_mode ?? "", order.current_status)
+    : statusChoices(order.current_status)?.primary;
+  const selectedForwardIndex = order.transport_mode
     ? remainingLogisticsStatuses(order.transport_mode, order.current_status).indexOf(statusForm.status)
     : -1;
   const skipsMultipleStages = selectedForwardIndex > 0;
+  const reference = order.job_number ?? order.order_reference ?? order.tracking_id;
+  const client = order.customers;
+  const ModeIcon = order.transport_mode === "AIR" ? Plane : order.transport_mode === "SEA" ? Ship : Truck;
+  const mode = TRANSPORT_MODE_LABELS[order.transport_mode as TransportMode] ?? order.transport_mode;
+  const route = [order.origin, order.destination].filter(Boolean).join(" → ");
+  const eta = order.estimated_delivery_date;
+  const etaDeadline = eta ? Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(eta) ? `${eta}T23:59:59` : eta) : NaN;
+  const pastEta = !terminal && Number.isFinite(etaDeadline) && etaDeadline < Date.now();
+  const latestIssue = events[0]?.exception_type;
+  const awaitingSupplier = !terminal && order.current_status === "PENDING_TRACKING_NUMBER" && !order.supplier_tracking_number;
+
+  function goToTab(value: string) {
+    const params = new URLSearchParams(search);
+    if (value === "overview") params.delete("tab");
+    else params.set("tab", value);
+    const query = params.toString();
+    navigate(`/orders/${id}${query ? `?${query}` : ""}`);
+  }
+
+  const shipment = (
+    <JobPanel title="Shipment details" icon={Package}>
+      <JobFacts rows={[
+        ["Freight mode", mode], ["Cargo", order.cargo_type], ["Service", order.service_required],
+        ["Pieces", order.shipment_boxes?.length || null], ["Total weight", order.weight],
+        ["Dimensions", order.dimensions], ["Origin", order.origin], ["Destination", order.destination],
+        ["Estimated arrival", eta ? displayDate(eta, "dd MMM yyyy", eta) : null],
+      ]} />
+      {order.description && <p className="mt-3 whitespace-pre-wrap text-sm text-muted-foreground">{order.description}</p>}
+    </JobPanel>
+  );
+  const customer = (
+    <JobPanel title="Client" icon={UserRound}>
+      {client ? <>
+        <JobFacts rows={[["Name", client.full_name], ["Company", client.company_name], ["Email", client.email], ["Phone", client.phone], ["Address", client.address]]} />
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" asChild><Link href={`/customers/${client.id}`}>Open client <ExternalLink className="size-3.5" /></Link></Button>
+          <Button variant="ghost" size="sm" onClick={openCustomerEdit}><Pencil className="size-3.5" /> Edit client</Button>
+        </div>
+      </> : <p className="text-sm text-muted-foreground">No client is linked to this job.</p>}
+    </JobPanel>
+  );
+  const tracking = (
+    <JobPanel title="Supplier tracking" icon={ScanBarcode}>
+      {order.supplier_tracking_number ? <p className="break-all font-mono text-sm">{order.supplier_tracking_number}</p>
+        : order.transport_mode && !terminal && paymentConfirmed ? (
+          <form className="flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); if (!savingSupplierTracking) void saveSupplierTracking(); }}>
+            <div className="min-w-40 flex-1 space-y-1"><Label htmlFor="supplier-reference">Supplier reference</Label><Input id="supplier-reference" value={supplierTracking} onChange={e => setSupplierTracking(e.target.value)} /></div>
+            <Button size="sm" disabled={savingSupplierTracking || !supplierTracking.trim()}>
+              <Plus className="size-4" />{savingSupplierTracking ? "Saving…" : awaitingSupplier ? "Save and mark received" : "Save reference"}
+            </Button>
+          </form>
+        ) : <p className="text-sm text-muted-foreground">{!paymentConfirmed && !terminal ? "Confirm payment before adding supplier tracking." : "No supplier reference recorded."}</p>}
+    </JobPanel>
+  );
+  const billing = (
+    <JobPanel title="Billing" icon={CreditCard}>
+      <JobFacts rows={[["Payment terms", isPostpaid ? "Postpaid" : "Prepaid"], ["Billing status", billingLabel],
+        ["Invoice status", invoiceStatus], ["Payment confirmation", invoiceStatus === "paid" ? "Confirmed" : null]]} />
+      {order.invoice_id && <Button variant="outline" size="sm" className="mt-3" asChild><Link href={`/invoices/${order.invoice_id}`}>Open invoice <ExternalLink className="size-3.5" /></Link></Button>}
+      {!order.invoice_id && canManageBilling && <details className="mt-3">
+        <summary className="cursor-pointer text-sm font-medium">Generate invoice</summary>
+        <form className="mt-3 space-y-2" onSubmit={e => { e.preventDefault(); if (!creatingInvoice) void createInvoice(isPostpaid && isDelivered); }}>
+          <Label htmlFor="invoice-subtotal">Subtotal (ZAR)</Label>
+          <Input id="invoice-subtotal" type="number" min="0" step="0.01" required value={invoiceSubtotal} onChange={e => setInvoiceSubtotal(e.target.value)} />
+          <Label htmlFor="invoice-charges">Additional charges (ZAR)</Label>
+          <Input id="invoice-charges" type="number" min="0" step="0.01" value={invoiceCharges} onChange={e => setInvoiceCharges(e.target.value)} />
+          <Button size="sm" disabled={creatingInvoice || !invoiceSubtotal.trim()}>{creatingInvoice ? "Working…" : isPostpaid && isDelivered ? "Create and send invoice" : "Generate draft invoice"}</Button>
+        </form>
+      </details>}
+    </JobPanel>
+  );
+  const communications = (
+    <JobPanel title="Client status updates" icon={Mail}>
+      {notifications.isPending ? <Skeleton className="h-20 w-full" />
+        : notifications.isError && !notifications.data ? <Button variant="outline" size="sm" onClick={() => notifications.refetch()}>Retry loading updates</Button>
+        : notifications.data?.length ? (
+          <ul className="divide-y divide-border/60">
+            {notifications.data.map(notif => (
+              <li key={notif.id} className="flex items-start justify-between gap-3 py-2.5">
+                <div className="min-w-0"><p className="break-words text-sm font-medium">{notif.subject}</p><p className="break-words text-xs text-muted-foreground">{notif.recipient} · {displayDate(notif.created_at, "dd MMM yyyy · HH:mm")}</p></div>
+                <span className={`shrink-0 text-xs font-medium capitalize ${notif.status === "sent" ? "text-emerald-700 dark:text-emerald-400" : notif.status === "failed" ? "text-destructive" : "text-muted-foreground"}`}>{notif.status}</span>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="text-sm text-muted-foreground">No email updates recorded.</p>}
+      <Button variant="outline" size="sm" className="mt-3" onClick={handleResend} disabled={resendMutation.isPending}><Send className="size-4" />{resendMutation.isPending ? "Sending…" : "Resend latest update"}</Button>
+    </JobPanel>
+  );
+
   return (
-    <div className="space-y-6 max-w-6xl pb-8">
-
-      {/* Navigation and the one primary page-level action */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-          <Link href="/dashboard" className="hover:underline">{companyName}</Link>
-          <span aria-hidden="true">/</span>
-          <Link href="/orders" className="hover:underline">Jobs</Link>
-          <span aria-hidden="true">/</span>
-          <span aria-current="page" className="break-all font-medium text-foreground">{order.job_number ?? order.order_reference ?? order.tracking_id}</span>
+    <div className="space-y-4 pb-8">
+      <header className="space-y-3">
+        <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <Link href="/orders" className="inline-flex items-center gap-2 rounded py-1 font-medium hover:text-foreground"><ArrowLeft className="size-4" /> Jobs</Link>
+          <span aria-hidden="true">/</span><span aria-current="page" className="break-all">{reference}</span>
         </nav>
-        <Button variant="outline" size="sm" className="rounded-xl self-start" onClick={openOrderEdit}><Edit className="mr-1 h-3.5 w-3.5"/>Edit shipment</Button>
-      </div>
-
-      <Dialog open={editOpen} onOpenChange={setEditOpen}>
-        <DialogContent
-          overlayClassName="bg-black/35 backdrop-blur-md"
-          className="max-h-[88vh] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden rounded-3xl border-border/70 p-0 shadow-2xl duration-300 sm:max-w-2xl"
-        >
-          <DialogHeader className="border-b px-7 py-6">
-            <DialogTitle className="text-xl">Edit order</DialogTitle>
-            <DialogDescription>Update the shipment information used across the job and invoice.</DialogDescription>
-          </DialogHeader>
-          <div className="overflow-y-auto px-7 py-6">
-            <form className="space-y-5" onSubmit={e=>{e.preventDefault();editOrder.mutate();}}>
-              <div className="grid gap-4 sm:grid-cols-2">
-                {([['orderReference','Reference'],['cargoType','Cargo / invoice item'],['serviceRequired','Service required'],['origin','Origin'],['destination','Destination'],['weight','Weight'],['dimensions','Dimensions'],['estimatedDeliveryDate','Estimated delivery date']] as const).map(([key,label])=>(
-                  <div className="space-y-1.5" key={key}>
-                    <Label>{label}</Label>
-                    <Input className="h-11 rounded-xl" type={key==='estimatedDeliveryDate'?'date':'text'} maxLength={key==='origin'||key==='destination'?100:undefined} value={editForm[key]} onChange={e=>setEditForm(f=>({...f,[key]:e.target.value}))}/>
-                  </div>
-                ))}
-              </div>
-              <div className="space-y-1.5">
-                <Label>Description</Label>
-                <textarea className="flex min-h-24 w-full resize-y rounded-xl border border-input bg-background px-3 py-2 text-sm shadow-sm outline-none focus-visible:ring-1 focus-visible:ring-ring" value={editForm.description} onChange={e=>setEditForm(f=>({...f,description:e.target.value}))}/>
-              </div>
-              <Button className="h-11 w-full rounded-xl" disabled={editOrder.isPending}>{editOrder.isPending?'Saving...':'Save order changes'}</Button>
-            </form>
-            <div className="mt-6 border-t pt-5">
-              <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">More actions</p>
-              <div className="grid gap-2 sm:grid-cols-2">
-                <Button variant="outline" className="justify-start rounded-xl" onClick={handleResend} disabled={resendMutation.isPending}><RefreshCw className={`mr-2 h-4 w-4 ${resendMutation.isPending ? "animate-spin" : ""}`}/>Resend latest customer update</Button>
-                <Button variant="ghost" className="justify-start rounded-xl text-destructive hover:bg-destructive/10 hover:text-destructive" disabled={deleteOrder.isPending} onClick={() => { if (window.confirm(`Permanently delete order ${order.tracking_id}, its invoice, and tracking history?`)) deleteOrder.mutate(); }}><Trash2 className="mr-2 h-4 w-4"/>Delete order</Button>
-              </div>
-            </div>
+        <div className="overflow-hidden rounded-xl bg-slate-950 bg-cover bg-center text-white" style={{ backgroundImage: "linear-gradient(90deg, rgb(2 6 23 / 92%), rgb(2 6 23 / 65%)), url('/order-overview-background.png')" }}>
+        <div className="flex items-start justify-between gap-4 px-4 py-5 sm:px-6 sm:py-6">
+          <div className="min-w-0">
+            <h1 className="break-words text-2xl font-semibold tracking-tight sm:text-3xl">{reference}</h1>
+            {client && <p className="mt-1 text-sm text-slate-200">{[client.full_name, client.company_name].filter(Boolean).join(" · ")}</p>}
           </div>
-        </DialogContent>
-      </Dialog>
-
-      <Sheet open={customerEditOpen} onOpenChange={setCustomerEditOpen}><SheetContent className="w-full sm:w-[420px] overflow-y-auto"><SheetHeader><SheetTitle>Edit customer information</SheetTitle></SheetHeader><p className="mt-2 text-sm text-muted-foreground">Changes apply to this customer everywhere, including future invoices.</p><form className="mt-6 space-y-4" onSubmit={saveCustomer}><div className="space-y-1.5"><Label>Full name</Label><Input value={customerForm.fullName} onChange={e=>setCustomerForm(f=>({...f,fullName:e.target.value}))} required/></div><div className="space-y-1.5"><Label>Company</Label><Input value={customerForm.companyName} onChange={e=>setCustomerForm(f=>({...f,companyName:e.target.value}))} placeholder="Optional"/></div><div className="grid gap-4 sm:grid-cols-2"><div className="space-y-1.5"><Label>Email</Label><Input type="email" value={customerForm.email} onChange={e=>setCustomerForm(f=>({...f,email:e.target.value}))} required/></div><div className="space-y-1.5"><Label>Phone</Label><Input value={customerForm.phone} onChange={e=>setCustomerForm(f=>({...f,phone:e.target.value}))} placeholder="Optional"/></div></div><div className="space-y-1.5"><Label>Billing / delivery address</Label><textarea className="flex min-h-24 w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm outline-none focus-visible:ring-1 focus-visible:ring-ring" value={customerForm.address} onChange={e=>setCustomerForm(f=>({...f,address:e.target.value}))} placeholder="Street, city, province, postal code"/></div><Button className="w-full rounded-xl" disabled={updateCustomer.isPending}>{updateCustomer.isPending?'Saving...':'Save customer information'}</Button></form></SheetContent></Sheet>
-
-      {/* Order identity */}
-      <div className="relative isolate overflow-hidden rounded-3xl bg-slate-950 bg-cover bg-center text-white shadow-sm"
-        style={{ backgroundImage: "url('/order-overview-background.png')" }}>
-        <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-gradient-to-b from-slate-950/35 to-slate-950/90" />
-        <div className="relative flex min-h-36 items-end p-5 sm:min-h-48 sm:p-6">
-          <div className="relative z-10 flex w-full flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <h1 className="mt-2 text-2xl font-bold tracking-tight text-white sm:text-3xl">{order.job_number ?? order.order_reference ?? order.tracking_id}</h1>
-            </div>
-            <div className="flex flex-wrap items-center gap-2"><StatusBadge status={order.current_status} />{order.transport_mode && <span className="rounded-lg border border-white/20 bg-black/30 px-2.5 py-1 text-xs font-semibold uppercase tracking-wide text-white backdrop-blur-sm">{TRANSPORT_MODE_LABELS[order.transport_mode as TransportMode] ?? order.transport_mode}</span>}</div>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild><Button variant="outline" size="icon" className="border-white/25 bg-black/30 text-white hover:bg-black/50 hover:text-white" aria-label="Job actions"><Ellipsis className="size-5" /></Button></DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={openOrderEdit}><Pencil className="size-4" /> Edit shipment</DropdownMenuItem>
+              {canManageBilling && <DropdownMenuItem className="text-destructive" disabled={deleteOrder.isPending} onSelect={() => {
+                if (window.confirm(`Permanently delete job ${reference}, its linked invoice, and tracking history?`)) deleteOrder.mutate();
+              }}><Trash2 className="size-4" /> Delete job</DropdownMenuItem>}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-3 border-t border-white/15 bg-black/20 px-4 py-3 text-xs text-slate-100 sm:px-6">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            {mode && <span className="inline-flex items-center gap-1.5"><ModeIcon className="size-4" />{mode}</span>}
+            {route && <span className="inline-flex items-center gap-1.5"><Route className="size-4 shrink-0" />{route}</span>}
+            <span className="inline-flex items-center gap-1.5"><Clock className="size-4" /> ETA {eta ? displayDate(eta, "dd MMM yyyy", eta) : "pending"}</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            <span className="inline-flex items-center gap-1.5"><Receipt className="size-4" />{billingLabel}</span>
+            <StatusBadge status={order.current_status} />
           </div>
         </div>
-        <div className="relative grid bg-black/20 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="p-4 sm:p-5 border-b border-white/15 sm:border-r lg:border-b-0"><div className="flex items-center gap-2 text-xs font-medium text-white/75"><ReceiptText className="h-4 w-4"/>Billing</div><p className={`mt-2 text-sm font-semibold ${billingStatus === "PAID" ? "text-emerald-200" : billingStatus === "AWAITING_PAYMENT" ? "text-amber-200" : "text-white"}`}>{isPostpaid ? "POSTPAID" : "PREPAID"} · {billingLabel}</p><p className="mt-0.5 text-xs text-white/75">{isPostpaid ? "Invoiced after delivery" : "Payment before shipment"}</p>{order.invoice_id && <Link href={`/invoices/${order.invoice_id}`} className="mt-1 inline-block text-xs text-white hover:underline">View invoice</Link>}</div>
-          <div className="p-4 sm:p-5 border-b border-white/15 lg:border-b-0 lg:border-r"><div className="flex items-center gap-2 text-xs font-medium text-white/75"><Package className="h-4 w-4"/>Shipment</div><p className="mt-2 text-sm font-semibold">{order.transport_mode ? logisticsStatusLabel(order.current_status) : order.current_status}</p><p className="mt-1 text-xs text-white/75">{order.shipment_boxes?.length ? `${order.shipment_boxes.length} ${order.shipment_boxes.length === 1 ? "box" : "boxes"} · ${order.weight || "Weight pending"}` : (shipmentUpdatesUnlocked ? "Updates available" : paymentConfirmed ? "Waiting for warehouse" : "Starts after payment")}</p></div>
-          <div className="p-4 sm:p-5 border-b border-white/15 sm:border-r sm:border-b-0"><div className="flex items-center gap-2 text-xs font-medium text-white/75"><MapPin className="h-4 w-4"/>Route</div><p className="mt-2 truncate text-sm font-semibold">{order.origin || "Origin not added"} → {order.destination || "Destination not added"}</p>{order.estimated_delivery_date && <p className="mt-1 text-xs text-white/75">ETA {displayDate(order.estimated_delivery_date, "MMM d, yyyy")}</p>}</div>
-          <div className="p-4 sm:p-5"><div className="flex items-center justify-between gap-2"><div className="flex items-center gap-2 text-xs font-medium text-white/75"><User className="h-4 w-4"/>Customer</div>{order.customers&&<button type="button" onClick={openCustomerEdit} className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-white/75 transition-colors hover:bg-white/15 hover:text-white"><Edit className="h-3 w-3"/>Edit</button>}</div>{order.customers ? <><Link href={`/customers/${order.customers.id}`} className="mt-2 flex items-center gap-1 text-sm font-semibold hover:text-white">{order.customers.full_name}<ExternalLink className="h-3 w-3"/></Link><p className="mt-1 truncate text-xs text-white/75">{order.customers.company_name || order.customers.email}</p></> : <p className="mt-2 text-sm text-white/75">No customer linked</p>}</div>
         </div>
-      </div>
+      </header>
 
-      {/* Two-column layout */}
-      <div className="grid gap-6 lg:grid-cols-3">
-
-        {/* Left - main actions */}
-        <div className="lg:col-span-2 space-y-6">
-
-          {/* Operations Control */}
-          <Card className="rounded-3xl border-border/70 shadow-sm">
-            <CardHeader className="pb-4">
-              <CardTitle className="text-lg font-bold">What happens next</CardTitle>
-              <p className="text-xs text-muted-foreground">
-                This area only shows the action currently available to staff.
-              </p>
-            </CardHeader>
-            <CardContent>
-              {!paymentConfirmed ? (
-                <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-5 space-y-3">
-                  <div>
-                    <p className="font-semibold text-amber-950">Invoice has not been paid</p>
-                    <p className="mt-1 text-sm text-amber-800">Confirm payment from the linked invoice before shipment status updates can begin.</p>
-                  </div>
-                  {order.invoice_id ? <Link href={`/invoices/${order.invoice_id}`}><Button className="rounded-xl"><ReceiptText className="mr-2 h-4 w-4" />Open invoice and confirm payment</Button></Link> : null}
-                </div>
-              ) : !shipmentUpdatesUnlocked ? (
-                <div className="rounded-2xl border bg-muted/30 px-4 py-6 text-center">
-                  <Warehouse className="mx-auto mb-2 h-7 w-7 text-muted-foreground" />
-                  <p className="text-sm font-semibold">Waiting for the China warehouse</p>
-                  <p className="mx-auto mt-1 max-w-md text-xs leading-5 text-muted-foreground">Payment is confirmed. Record the supplier tracking number in Internal handling when the cargo arrives; customer shipment updates will then unlock.</p>
-                </div>
-              ) : (order.transport_mode
-                ? isLogisticsTerminal(order.current_status)
-                : isTerminal(order.current_status)) ? (
-                <div className="border bg-muted/40 px-4 py-8 text-center space-y-1">
-                  <CheckCircle2 className="h-8 w-8 mx-auto text-muted-foreground/40 mb-2" />
-                  <p className="text-sm font-medium">
-                    This order is{" "}
-                    <span className="font-semibold">
-                      {order.transport_mode
-                        ? logisticsStatusLabel(order.current_status)
-                        : order.current_status}
-                    </span>
-                  </p>
-                  <p className="text-xs text-muted-foreground">No further updates are possible.</p>
-                </div>
-              ) : (
-                <form onSubmit={handleStatusUpdate} className="space-y-5">
-
+      <Tabs value={tab} onValueChange={goToTab} activationMode="manual">
+        <div className="overflow-x-auto border-b border-border/60">
+          <TabsList aria-label="Job sections" className="h-auto min-w-max justify-start gap-1 rounded-none bg-transparent p-0">
+            {jobTabs.map(({ value, label, icon: Icon }) => (
+              <TabsTrigger key={value} value={value} className="gap-2 rounded-none border-b-2 border-transparent px-3 py-2.5 text-xs data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none sm:text-sm">
+                <Icon aria-hidden="true" className="size-4" />{label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </div>
+        <TabsContent value="overview" className={jobTabContent}>
+          <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,13fr)_minmax(0,7fr)]">
+              <JobPanel title="Next action" icon={Send}>
+                {!paymentConfirmed ? <>
+                  <p className="mb-3 flex items-center gap-2 text-sm"><Lock className="size-4" /> Confirm payment before updating this prepaid shipment.</p>
+                  {order.invoice_id && <Button size="sm" asChild><Link href={`/invoices/${order.invoice_id}`}>Open invoice</Link></Button>}
+                </> : terminal ? (
+                  <p className="flex items-center gap-2 text-sm"><CircleCheck className="size-4" /> {isDelivered ? "Shipment complete." : getStatusVisual(order.current_status).label}</p>
+                ) : recommendation ? <>
+                <form onSubmit={handleStatusUpdate} className="space-y-3">
                   {/* Status selection */}
-                  <div className="space-y-2">
-                    <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                      Choose shipment status
-                    </Label>
+                  <details className="space-y-2">
+                    <summary className="mb-3 cursor-pointer text-sm font-medium">Change milestone or add an issue <ChevronDown className="inline size-4" /></summary>
                     <StatusPicker
                       currentStatus={order.current_status}
                       selected={statusForm.status}
@@ -568,10 +472,9 @@ export default function OrderDetailPage() {
                     />
                     {!statusForm.status && (
                       <p className="text-xs text-muted-foreground">
-                        Click a status above to enable the update.
+                        Select a milestone to continue.
                       </p>
                     )}
-                  </div>
 
                   {/* Optional exception context. */}
                   <div className="space-y-1.5">
@@ -615,12 +518,19 @@ export default function OrderDetailPage() {
                   )}
 
 
+                  </details>
+
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={statusForm.notifyCustomer} onChange={e => setStatusForm(f => ({ ...f, notifyCustomer: e.target.checked }))} />
+                    Notify client
+                  </label>
+
                   {/* Submit */}
                   <Button
                     type="submit"
                     disabled={!statusForm.status || updateStatusMutation.isPending}
                     size="lg"
-                    className={`w-full gap-2 h-11 font-semibold transition-all ${
+                    className={`w-full gap-2 h-11 font-semibold transition-colors sm:w-auto ${
                       statusForm.status && !updateStatusMutation.isPending
                         ? "bg-foreground text-background hover:bg-foreground/90 border-transparent"
                         : ""
@@ -629,196 +539,283 @@ export default function OrderDetailPage() {
                     <Send className="h-4 w-4" />
                     {updateStatusMutation.isPending
                       ? "Updating status…"
-                      : "Update status"}
+                      : `Mark as ${getStatusVisual(statusForm.status).label.toLowerCase()}`}
                   </Button>
                 </form>
-              )}
-            </CardContent>
-          </Card>
+                </> : <p className="text-sm text-muted-foreground">No shipment transitions are available.</p>}
+              </JobPanel>
+              {customer}
+          </div>
+          <ShipmentJourney status={order.current_status} mode={order.transport_mode} events={events} />
+          {(pastEta || !paymentConfirmed || awaitingSupplier || latestIssue) && (
+            <JobPanel title="Requires attention" icon={TriangleAlert}>
+              <ul className="space-y-2 text-sm">
+                {pastEta && <li>Estimated arrival has passed. Check the latest carrier update and revise the ETA. <button className="font-medium underline" onClick={openOrderEdit}>Edit shipment</button></li>}
+                {!paymentConfirmed && <li>Prepaid invoice outstanding. Confirm payment to unlock shipment updates. <button className="font-medium underline" onClick={() => goToTab("financials")}>Review billing</button></li>}
+                {awaitingSupplier && <li>Supplier tracking is pending. Add the reference when the supplier confirms receipt. <button className="font-medium underline" onClick={() => goToTab("shipment")}>Open tracking</button></li>}
+                {latestIssue && <li>{shipmentExceptionLabel(latestIssue)} was recorded in the latest update. Review the event and confirm the current position with the carrier. <button className="font-medium underline" onClick={() => goToTab("activity")}>View activity</button></li>}
+              </ul>
+            </JobPanel>
+          )}
+        </TabsContent>
 
-          {/* Activity Timeline */}
-          <Card className="rounded-3xl border-border/70 shadow-sm">
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base font-bold">Activity Timeline</CardTitle>
-            </CardHeader>
-            <CardContent>
-              {!(order.tracking_events as any[])?.length ? (
-                <div className="text-center py-6">
-                  <Activity className="h-8 w-8 mx-auto text-muted-foreground/30 mb-2" />
-                  <p className="text-sm text-muted-foreground">No tracking events yet.</p>
-                </div>
-              ) : (
-                <ol className="space-y-0">
-                  {(order.tracking_events as any[]).map((event: any, idx: number) => {
-                    const cfg = getStatusVisual(event.status);
-                    const Icon = cfg.icon;
-                    const isLatest = idx === 0;
-                    const isLast = idx === (order.tracking_events as any[]).length - 1;
-
-                    return (
-                      <li key={event.id} className="flex gap-4">
-                        <div className="flex flex-col items-center w-10 flex-shrink-0">
-                          <div className={`h-9 w-9 flex items-center justify-center border-2 ${
-                            isLatest ? `${cfg.bg} ${cfg.border}` : "bg-background border-border"
-                          }`}>
-                            <Icon className={`h-4 w-4 ${isLatest ? cfg.iconColor : "text-muted-foreground/40"}`} />
-                          </div>
-                          {!isLast && <div className="w-px flex-1 bg-border min-h-[1.5rem]" />}
-                        </div>
-                        <div className={`min-w-0 flex-1 pt-1 ${isLast ? "" : "pb-6"}`}>
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className={`text-sm font-semibold ${!isLatest ? "text-muted-foreground" : ""}`}>
-                              {cfg.label}
-                            </span>
-                            {isLatest && (
-                              <span className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground border px-1.5 py-0.5">
-                                Latest
-                              </span>
-                            )}
-                            <span className="text-xs text-muted-foreground ml-auto">
-                              {displayDate(event.created_at, "MMM d, yyyy · HH:mm")}
-                            </span>
-                          </div>
-                          {order.current_status === "Delivered" && (
-                            <div className="mt-2 inline-flex items-center gap-2 px-2.5 py-1 bg-green-50 border border-green-200 w-fit">
-                              <House className="h-3.5 w-3.5 text-green-600" />
-                              <span className="text-[11px] font-semibold text-green-700 tracking-wide uppercase">
-                                Package received by customer
-                              </span>
-                            </div>
-                          )}
-                          {event.exception_type && (
-                            <span className="mt-2 inline-flex rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">{shipmentExceptionLabel(event.exception_type)}</span>
-                          )}
-                          {event.message && (
-                            <p className="text-sm text-muted-foreground mt-1.5 leading-relaxed">
-                              {event.message}
-                            </p>
-                          )}
-                          {event.location && (
-                            <div className="flex items-center gap-1 text-xs text-muted-foreground mt-1.5">
-                              <MapPin className="h-3 w-3" /> {event.location}
-                            </div>
-                          )}
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ol>
-              )}
-            </CardContent>
-          </Card>
-
-          {/* Email History */}
-          <Card className="overflow-hidden rounded-3xl border-border/70 shadow-sm">
-            <Collapsible>
-              <CollapsibleTrigger asChild>
-                <button
-                  type="button"
-                  className="group w-full flex items-center justify-between gap-3 px-6 py-4 text-left hover:bg-muted/30 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Mail className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-                    <span className="text-base font-semibold">Status updates</span>
-                    <span className="text-xs text-muted-foreground bg-muted px-1.5 py-0.5 border">
-                      {notificationLogs?.length ?? 0}
-                    </span>
+        <TabsContent value="shipment" className={jobTabContent}>
+          <div className="grid items-start gap-4 lg:grid-cols-2">
+            {shipment}
+            <JobPanel title="Shipment pieces" icon={Boxes}>
+              {order.shipment_boxes?.length ? <ul className="divide-y divide-border/60 text-sm">{order.shipment_boxes.map((box, index) => (
+                <li key={index} className="flex flex-wrap justify-between gap-2 py-2"><span>Piece {index + 1}</span><span className="text-muted-foreground">{box.weightKg} kg{box.lengthCm && box.widthCm && box.heightCm ? ` · ${box.lengthCm} × ${box.widthCm} × ${box.heightCm} cm` : ""}</span></li>
+              ))}</ul> : <p className="text-sm text-muted-foreground">No individual pieces recorded.</p>}
+            </JobPanel>
+            {tracking}
+            <JobPanel title="Freightics tracking" icon={MapPin}>
+              <div className="flex flex-wrap items-center gap-2"><span className="break-all font-mono text-sm">{order.tracking_id}</span><CopyButton text={order.tracking_id} /></div>
+              <Link href={`/track/${encodeURIComponent(order.tracking_id)}`} className="mt-2 inline-flex items-center gap-1 text-sm text-primary hover:underline">Open tracking <ExternalLink className="size-3.5" /></Link>
+            </JobPanel>
+          </div>
+        </TabsContent>
+        <TabsContent value="documents" className={jobTabContent}>
+          <JobDocuments id={order.id} isOwner={user?.role === "owner"} />
+        </TabsContent>
+        <TabsContent value="financials" className={jobTabContent}>
+          <div className="grid items-start gap-4 lg:grid-cols-2">{billing}
+            <JobPanel title="Job profitability" icon={Receipt}>
+              {finance.isPending ? <Skeleton className="h-24 w-full" /> : finance.isError && !finance.data
+                ? <Button variant="outline" size="sm" onClick={() => finance.refetch()}>Retry loading job costs</Button>
+                : finance.data && <JobCosts data={finance.data} />}
+            </JobPanel>
+          </div>
+        </TabsContent>
+        <TabsContent value="activity" className={jobTabContent}>
+          <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+            <JobTimeline events={events} mode={order.transport_mode} title="Shipment activity" />
+            {communications}
+          </div>
+        </TabsContent>
+      </Tabs>
+      <Dialog open={editOpen} onOpenChange={setEditOpen}>
+        <DialogContent
+          overlayClassName="bg-black/35 backdrop-blur-md"
+          className="max-h-[88vh] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden rounded-3xl border-border/70 p-0 shadow-2xl duration-300 sm:max-w-2xl"
+        >
+          <DialogHeader className="border-b px-7 py-6">
+            <DialogTitle className="text-xl">Edit shipment</DialogTitle>
+            <DialogDescription>Update the shipment information used across the job and invoice.</DialogDescription>
+          </DialogHeader>
+          <div className="overflow-y-auto px-7 py-6">
+            <form className="space-y-5" onSubmit={e=>{e.preventDefault();editOrder.mutate();}}>
+              <div className="grid gap-4 sm:grid-cols-2">
+                {([['orderReference','Reference'],['cargoType','Cargo / invoice item'],['serviceRequired','Service required'],['origin','Origin'],['destination','Destination'],['weight','Weight'],['dimensions','Dimensions'],['estimatedDeliveryDate','Estimated delivery date']] as const).map(([key,label])=>(
+                  <div className="space-y-1.5" key={key}>
+                    <Label>{label}</Label>
+                    <Input className="h-11 rounded-xl" type={key==='estimatedDeliveryDate'?'date':'text'} maxLength={key==='origin'||key==='destination'?100:undefined} value={editForm[key]} onChange={e=>setEditForm(f=>({...f,[key]:e.target.value}))}/>
                   </div>
-                  <ChevronDown className="h-4 w-4 text-muted-foreground transition-transform group-data-[state=open]:rotate-180" />
-                </button>
-              </CollapsibleTrigger>
-              <CollapsibleContent>
-                <CardContent className="space-y-2 pt-0">
-                  {!notificationLogs?.length ? (
-                    <p className="text-sm text-muted-foreground">No status updates sent yet.</p>
-                  ) : (
-                    notificationLogs.map((notif: any) => (
-                      <div key={notif.id} className="flex items-start justify-between gap-3 p-3 border bg-muted/20">
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium truncate">{notif.subject}</p>
-                          <p className="text-xs text-muted-foreground mt-0.5">To: {notif.recipient}</p>
-                          <p className="text-xs text-muted-foreground">
-                            {displayDate(notif.created_at, "MMM d, yyyy · HH:mm")}
-                          </p>
-                        </div>
-                        <span className={`text-xs font-semibold px-2 py-0.5 flex-shrink-0 border ${
-                          notif.status === "sent"
-                            ? "text-green-700 border-green-200 bg-green-50"
-                            : notif.status === "failed"
-                            ? "text-red-700 border-red-200 bg-red-50"
-                            : "text-muted-foreground border-border bg-muted"
-                        }`}>
-                          {notif.status}
-                        </span>
-                      </div>
-                    ))
-                  )}
-                </CardContent>
-              </CollapsibleContent>
-            </Collapsible>
-          </Card>
-        </div>
-
-        {/* Secondary tools: only controls that are not already explained above */}
-        <div className="space-y-5">
-          {/* Internal handling and billing */}
-          <Card className="rounded-3xl border-border/70 shadow-sm">
-            <CardHeader className="pb-3">
-              <CardTitle className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
-                <Package className="h-3.5 w-3.5" />
-                Job tools
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3 text-xs">
-              {order.shipment_boxes?.length ? (
-                <div className="rounded-xl border bg-muted/20 p-3">
-                  <div className="mb-2 flex items-center justify-between"><p className="font-semibold">Shipment pieces</p><span className="text-muted-foreground">{order.weight}</span></div>
-                  <div className="divide-y">
-                    {order.shipment_boxes.map((box, index) => <div key={index} className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0"><span className="font-medium">Box {index + 1}</span><span className="text-right text-muted-foreground">{box.weightKg} kg{box.lengthCm && box.widthCm && box.heightCm ? ` · ${box.lengthCm} × ${box.widthCm} × ${box.heightCm} cm` : ""}</span></div>)}
-                  </div>
-                </div>
-              ) : null}
-              {order.description && (
-                <div>
-                  <p className="text-muted-foreground uppercase font-medium mb-0.5">Description</p>
-                  <p className="text-sm">{order.description}</p>
-                </div>
-              )}
-              <div>
-                <p className="text-muted-foreground uppercase font-medium mb-0.5">Supplier Tracking Number</p>
-                {order.supplier_tracking_number ? (
-                  <div className="rounded-xl bg-muted/40 p-3"><p className="text-[11px] text-muted-foreground">From the supplier / warehouse / courier · staff only</p><p className="mt-1 text-sm font-mono font-semibold">{order.supplier_tracking_number}</p></div>
-                ) : (
-                  <div className="space-y-2">
-                    {/* Supplier tracking is optional and can be added at any pre-delivery
-                        stage. For PREPAID it still requires payment first (the API
-                        enforces that); POSTPAID can add it any time. */}
-                    {order.transport_mode && !isDelivered && (isPostpaid || paymentConfirmed) ? (
-                      <div className="space-y-2 rounded-xl border bg-muted/20 p-3">
-                        <Input value={supplierTracking} onChange={e => setSupplierTracking(e.target.value)} placeholder="Enter supplier tracking number"/>
-                        <Button className="w-full rounded-xl" size="sm" disabled={savingSupplierTracking || !supplierTracking.trim()} onClick={saveSupplierTracking}>{order.current_status === "PENDING_TRACKING_NUMBER" ? "Save & mark received from supplier" : "Save supplier tracking number"}</Button>
-                      </div>
-                    ) : !paymentConfirmed && !isPostpaid ? (
-                      <p className="text-[11px] text-amber-700">Confirm payment first to record a supplier tracking number.</p>
-                    ) : null}
-                  </div>
-                )}
+                ))}
               </div>
-              {order.invoice_id && <div className="space-y-2 rounded-xl border p-3"><p className="text-muted-foreground uppercase font-medium">Invoice</p><p className={`text-sm font-semibold ${invoiceStatus === "paid" ? "text-green-700" : "text-amber-700"}`}>{invoiceStatus === "paid" ? "Paid · manually confirmed" : "Pending payment · confirmation required"}</p><Link className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline" href={`/invoices/${order.invoice_id}`}>Open invoice <ExternalLink className="h-3 w-3" /></Link></div>}
-              {!order.invoice_id && <div className={`space-y-2 rounded-xl border p-3 ${isPostpaid && isDelivered ? "border-primary/50 bg-primary/[0.05]" : "border-t"}`}>
-                <p className={`uppercase font-medium ${isPostpaid && isDelivered ? "text-primary" : "text-muted-foreground"}`}>{isPostpaid && isDelivered ? "Final step - invoice & close this Job" : "Generate invoice"}</p>
-                <div className="space-y-1">
-                  <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Charge the customer</p>
-                  <Input value={invoiceSubtotal} onChange={e=>setInvoiceSubtotal(e.target.value)} placeholder="Subtotal (ZAR)"/>
-                  <Input value={invoiceCharges} onChange={e=>setInvoiceCharges(e.target.value)} placeholder="Additional charges"/>
-                </div>
-                <Button size="sm" disabled={creatingInvoice||!invoiceSubtotal.trim()} onClick={()=>createInvoice(isPostpaid && isDelivered)}>{creatingInvoice ? "Working…" : isPostpaid && isDelivered ? "Create & send invoice" : "Generate draft invoice"}</Button>
-              </div>}
-              {isDelivered && order.invoice_id && invoiceStatus === "paid" && <div className="flex items-center gap-2 rounded-xl border border-green-500/40 bg-green-50 p-3 text-sm font-semibold text-green-700 dark:bg-green-950/30 dark:text-green-300"><CheckCircle2 className="h-4 w-4"/>Job complete - delivered &amp; paid.</div>}
-            </CardContent>
-          </Card>
-        </div>
-      </div>
+              <div className="space-y-1.5">
+                <Label>Description</Label>
+                <textarea className="flex min-h-24 w-full resize-y rounded-xl border border-input bg-background px-3 py-2 text-sm shadow-sm outline-none focus-visible:ring-1 focus-visible:ring-ring" value={editForm.description} onChange={e=>setEditForm(f=>({...f,description:e.target.value}))}/>
+              </div>
+              <Button className="h-11 w-full rounded-xl" disabled={editOrder.isPending}>{editOrder.isPending?'Saving...':'Save shipment'}</Button>
+            </form>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Sheet open={customerEditOpen} onOpenChange={setCustomerEditOpen}><SheetContent className="w-full sm:w-[420px] overflow-y-auto"><SheetHeader><SheetTitle>Edit customer information</SheetTitle></SheetHeader><p className="mt-2 text-sm text-muted-foreground">Changes apply to this customer everywhere, including future invoices.</p><form className="mt-6 space-y-4" onSubmit={saveCustomer}><div className="space-y-1.5"><Label>Full name</Label><Input value={customerForm.fullName} onChange={e=>setCustomerForm(f=>({...f,fullName:e.target.value}))} required/></div><div className="space-y-1.5"><Label>Company</Label><Input value={customerForm.companyName} onChange={e=>setCustomerForm(f=>({...f,companyName:e.target.value}))} placeholder="Optional"/></div><div className="grid gap-4 sm:grid-cols-2"><div className="space-y-1.5"><Label>Email</Label><Input type="email" value={customerForm.email} onChange={e=>setCustomerForm(f=>({...f,email:e.target.value}))} required/></div><div className="space-y-1.5"><Label>Phone</Label><Input value={customerForm.phone} onChange={e=>setCustomerForm(f=>({...f,phone:e.target.value}))} placeholder="Optional"/></div></div><div className="space-y-1.5"><Label>Billing / delivery address</Label><textarea className="flex min-h-24 w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm outline-none focus-visible:ring-1 focus-visible:ring-ring" value={customerForm.address} onChange={e=>setCustomerForm(f=>({...f,address:e.target.value}))} placeholder="Street, city, province, postal code"/></div><Button className="w-full rounded-xl" disabled={updateCustomer.isPending}>{updateCustomer.isPending?'Saving...':'Save customer information'}</Button></form></SheetContent></Sheet>
+
     </div>
   );
+}
+
+const jobTabs = [
+  { value: "overview", label: "Overview", icon: LayoutDashboard },
+  { value: "shipment", label: "Shipment Details", icon: Package },
+  { value: "documents", label: "Documents", icon: FileText },
+  { value: "financials", label: "Financials", icon: Receipt },
+  { value: "activity", label: "Activity", icon: History },
+];
+
+const jobTabContent = "mt-4 space-y-4 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1 motion-safe:duration-200";
+
+type JobEvent = {
+  id: string;
+  status: string;
+  created_at: string;
+  message?: string | null;
+  exception_type?: string | null;
+  location?: string | null;
+};
+
+type JobFinancials = {
+  order: { revenue: number | null; currency: string };
+  costs: { id: string; category: string; amount: number; currency: string; note: string | null }[];
+  totalCost: number;
+};
+
+function JobPanel({ title, icon: Icon, children }: { title: string; icon: typeof Package; children: React.ReactNode }) {
+  return <Card className="rounded-xl border-border/60 shadow-none">
+    <CardHeader className="p-4 pb-2.5"><CardTitle className="flex items-center gap-2 text-sm font-semibold"><Icon aria-hidden="true" className="size-4 text-muted-foreground" />{title}</CardTitle></CardHeader>
+    <CardContent className="p-4 pt-0">{children}</CardContent>
+  </Card>;
+}
+
+function JobFacts({ rows }: { rows: [string, string | number | null | undefined][] }) {
+  return <dl className="divide-y divide-border/50 text-sm">
+    {rows.map(([label, value]) => <div key={label} className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-2 py-1.5">
+      <dt className="text-xs text-muted-foreground">{label}</dt><dd className="break-words">{value ?? "—"}</dd>
+    </div>)}
+  </dl>;
+}
+
+function JobCosts({ data }: { data: JobFinancials }) {
+  const { order, costs, totalCost } = data;
+  const money = (value: number, currency = order.currency) => new Intl.NumberFormat("en-ZA", { style: "currency", currency }).format(value);
+  const profit = order.revenue === null || costs.length === 0 ? null : order.revenue - totalCost;
+  return <>
+    <JobFacts rows={[
+      ["Invoiced revenue", order.revenue === null ? null : money(order.revenue)], ["Job expenses", money(totalCost)],
+      ["Gross profit", profit === null ? null : money(profit)],
+      ["Profit margin", order.revenue && profit !== null ? `${(profit / order.revenue * 100).toFixed(1)}%` : null],
+    ]} />
+    {costs.length ? <ul className="mt-3 divide-y divide-border/50 text-sm">{costs.map(cost => <li key={cost.id} className="flex justify-between gap-3 py-2"><span>{cost.category}{cost.note && <small className="block text-muted-foreground">{cost.note}</small>}</span><span className="shrink-0 tabular-nums">{money(cost.amount, cost.currency)}</span></li>)}</ul>
+      : <p className="mt-3 text-xs text-muted-foreground">No job expenses recorded.</p>}
+    <Link href="/finance/jobs" className="mt-3 inline-flex items-center gap-1 text-sm text-primary hover:underline">Manage job costs <ExternalLink className="size-3.5" /></Link>
+  </>;
+}
+
+function ShipmentJourney({ mode, status, events }: { mode: string | null; status: string; events: JobEvent[] }) {
+  const modeFlow = logisticsFlow(mode ?? "");
+  const flow = modeFlow ?? ORDER_STATUSES.filter(stage => !["Delayed", "Failed delivery", "Cancelled"].includes(stage));
+  const currentStatus = modeFlow ? normalizeLogisticsStatus(status) : status;
+  const index = flow.indexOf(currentStatus);
+  const next = modeFlow ? nextLogisticsStatus(mode ?? "", status) : statusChoices(status)?.primary;
+  const latestByStatus = new Map<string, JobEvent>();
+  for (const event of events) {
+    const stage = modeFlow ? normalizeLogisticsStatus(event.status) : event.status;
+    if (!latestByStatus.has(stage)) latestByStatus.set(stage, event);
+  }
+  const start = Math.max(0, Math.min(index - 1, flow.length - 4));
+  const nearby = index < 0 ? [currentStatus, ...(next ? [next] : [])] : flow.slice(start, start + 4);
+
+  return <JobPanel title="Shipment journey" icon={Route}>
+    <ol className="flex">
+      {nearby.map((stage, position) => {
+        const current = stage === currentStatus;
+        const isNext = stage === next;
+        const event = latestByStatus.get(stage);
+        const hasIssue = Boolean(event?.exception_type) || (current && index < 0);
+        const Icon = hasIssue ? TriangleAlert : milestoneIcon(stage, mode);
+        return <li key={stage} aria-current={current ? "step" : undefined} className="relative min-w-0 flex-1 px-1 text-center">
+          {position > 0 && <span aria-hidden="true" className="absolute right-1/2 top-4 h-px w-full bg-border" />}
+          <span className={`relative mx-auto grid size-8 place-items-center rounded-full ring-4 ring-card ${current ? "bg-primary text-primary-foreground" : isNext ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground/65"} ${hasIssue ? "!bg-amber-500/15 !text-amber-700 dark:!text-amber-300" : ""}`}>
+            <Icon aria-hidden="true" className="size-4" />
+          </span>
+          <p className={`mt-2 break-words text-xs ${current || isNext ? "font-semibold" : "text-muted-foreground"}`}>{getStatusVisual(stage).label}</p>
+          {(current || isNext) && <span className="block text-[11px] text-muted-foreground">{current ? "Current" : "Next"}</span>}
+          {current && event && <time dateTime={event.created_at} className="block text-[11px] text-muted-foreground">{displayDate(event.created_at, "dd MMM · HH:mm")}</time>}
+        </li>;
+      })}
+    </ol>
+    <details className="group mt-3 border-t border-border/60 pt-2">
+      <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline focus-visible:outline-ring">
+        <ChevronDown aria-hidden="true" className="size-4 group-open:rotate-180 motion-safe:transition-transform" /> All milestones
+      </summary>
+      <ol className="mt-2 divide-y divide-border/50">
+        {flow.map((stage, position) => {
+          const event = latestByStatus.get(stage);
+          const current = stage === currentStatus;
+          const Icon = event?.exception_type ? TriangleAlert : current ? MapPin : position < index || event ? CircleCheck : Clock;
+          return <li key={stage} aria-current={current ? "step" : undefined} className={`flex flex-wrap items-center gap-x-2 gap-y-1 py-2 text-xs ${current ? "font-semibold text-primary" : "text-muted-foreground"}`}>
+            <Icon aria-hidden="true" className="size-4 shrink-0" />
+            <span>{getStatusVisual(stage).label}</span>
+            {event && <time dateTime={event.created_at} className="ml-auto">{displayDate(event.created_at, "dd MMM · HH:mm")}</time>}
+          </li>;
+        })}
+      </ol>
+    </details>
+  </JobPanel>;
+}
+
+function milestoneIcon(stage: string, mode: string | null) {
+  const status = stage.toUpperCase();
+  return status.includes("CUSTOMS") ? ShieldCheck
+          : status.includes("DELIVERED") ? CircleCheck : status.includes("WAREHOUSE") ? Warehouse
+          : status.includes("COLLECT") ? Truck : status.includes("TRANSIT") ? mode === "SEA" ? Ship : mode === "AIR" ? Plane : Truck
+          : status.includes("PAYMENT") ? CreditCard : status.includes("CONFIRMED") ? ClipboardCheck : getStatusVisual(stage).icon;
+}
+
+function JobTimeline({ events, mode, title }: { events: JobEvent[]; mode: string | null; title: string }) {
+  return <JobPanel title={title} icon={History}>
+    {!events.length ? <p className="text-sm text-muted-foreground">No shipment events recorded.</p> :
+      <ol className="divide-y divide-border/60">{events.map((event, index) => {
+        const Icon = event.exception_type ? TriangleAlert : milestoneIcon(event.status, mode);
+        return <li key={event.id} className="relative flex gap-3 py-3 first:pt-1">
+          <span aria-hidden="true" className={`grid size-8 shrink-0 place-items-center rounded-full ${index === 0 ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"}`}><Icon className="size-4" /></span>
+          {index < events.length - 1 && <span aria-hidden="true" className="absolute bottom-0 left-4 top-12 w-px bg-border" />}
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3"><p className="text-sm font-semibold">{getStatusVisual(event.status).label}</p>
+              <time dateTime={event.created_at} className="text-xs text-muted-foreground">{displayDate(event.created_at, "dd MMM yyyy · HH:mm")}</time>
+            </div>
+            {event.exception_type && <p className="mt-1 text-xs font-medium text-amber-700 dark:text-amber-300">{shipmentExceptionLabel(event.exception_type)}</p>}
+            {event.message && <p className="mt-1 whitespace-pre-wrap break-words text-sm text-muted-foreground">{event.message}</p>}
+            {event.location && <p className="mt-1 flex items-center gap-1 text-xs text-muted-foreground"><MapPin className="size-3" />{event.location}</p>}
+          </div>
+        </li>;
+      })}</ol>}
+  </JobPanel>;
+}
+
+type ShipmentDocuments = {
+  days: number;
+  invoice?: { id: string; invoiceNumber: string } | null;
+  quotations: { id: string; reference: string }[];
+  files: { name: string; url: string; expiresAt: string }[];
+};
+
+function JobDocuments({ id, isOwner }: { id: string; isOwner: boolean }) {
+  const queryClient = useQueryClient();
+  const [retention, setRetention] = useState("");
+  const documents = useQuery({
+    queryKey: ["shipment-documents", id],
+    queryFn: () => apiFetch<ShipmentDocuments>(`/api/orders/${id}/documents`),
+  });
+  const save = useMutation({
+    mutationFn: () => apiFetch("/api/settings/document-retention", { method: "PUT", body: { days: Number(retention) } }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["shipment-documents"] });
+      setRetention("");
+      toast.success("Workspace document retention updated");
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+  const data = documents.data;
+  const records = [
+    ...(data?.invoice ? [{ label: `Invoice · ${data.invoice.invoiceNumber}`, href: `/invoices/${data.invoice.id}` }] : []),
+    ...(data?.quotations.map(quote => ({ label: `Quotation · ${quote.reference}`, href: `/quotes?quotation=${encodeURIComponent(quote.id)}` })) ?? []),
+  ];
+
+  return <JobPanel title="Shipment documents" icon={FileText}>
+    {documents.isPending ? <Skeleton className="h-24 w-full" /> : !data ? (
+      <Button size="sm" variant="outline" onClick={() => documents.refetch()}>Retry loading documents</Button>
+    ) : <>
+      {!records.length && !data.files.length && <p className="text-sm text-muted-foreground">No documents linked to this shipment.</p>}
+      <ul className="divide-y divide-border/60">
+        {records.map(record => <li key={record.href}><Link href={record.href} className="flex items-center justify-between gap-2 py-3 text-sm font-medium hover:underline">
+          <span>{record.label}</span><ExternalLink className="size-4 shrink-0" />
+        </Link></li>)}
+        {data.files.map(file => <li key={file.url}><a href={file.url} target="_blank" rel="noopener" className="flex items-center justify-between gap-2 py-3 text-sm hover:underline">
+          <span className="min-w-0 break-words">{file.name}<small className="block text-muted-foreground">Available until {displayDate(file.expiresAt, "dd MMM yyyy")}</small></span><ExternalLink className="size-4 shrink-0" />
+        </a></li>)}
+      </ul>
+      {isOwner && <details className="mt-3 border-t pt-3">
+        <summary className="cursor-pointer text-sm font-medium">File retention · {data.days} days</summary>
+        <p className="my-2 text-xs text-muted-foreground">Applies to uploaded RFQ attachments across this workspace.</p>
+        <form className="flex flex-wrap items-end gap-2" onSubmit={e => { e.preventDefault(); if (!save.isPending && retention) save.mutate(); }}>
+          <div className="space-y-1"><Label htmlFor="retention-days">Days after receipt</Label><Input id="retention-days" className="w-32" type="number" min="1" max="90" step="1" required value={retention || data.days} onChange={e => setRetention(e.target.value)} /></div>
+          <Button size="sm" disabled={save.isPending || !retention || Number(retention) === data.days}>{save.isPending ? "Saving…" : "Save retention"}</Button>
+        </form>
+      </details>}
+    </>}
+  </JobPanel>;
 }

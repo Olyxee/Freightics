@@ -61,13 +61,15 @@ describe("quotation write boundaries",()=>{
    expect(update).not.toHaveBeenCalled();
  });
  it("creates the invoice from accepted prices and emails the client and owner", async () => {
-   const values = vi.fn(async () => undefined);
+   const values = vi.fn(async (_row: Record<string, unknown>) => undefined);
+   const linkInvoice = vi.fn(() => ({ where: async () => undefined }));
    const update = { set: () => ({ where: () => ({ returning: async () => [{
      id: "quote", reference: "Q-1", status: "accepted", businessId: "workspace-a", customerId: "client",
      version: "1", subtotal: "125.00", total: "125.00", currency: "ZAR",
    }] }) }) };
    mocks.transaction.mockImplementationOnce(run => run({
-     update: () => update, insert: () => ({ values }),
+     update: vi.fn().mockReturnValueOnce(update).mockReturnValueOnce({ set: linkInvoice }),
+     insert: () => ({ values }),
      select: () => ({ from: () => ({ where: async () => [{ email: "owner@example.com" }] }) }),
      query: {
        customersTable: { findFirst: async () => ({ id: "client", email: "client@example.com" }) },
@@ -78,8 +80,30 @@ describe("quotation write boundaries",()=>{
    mocks.invoiceEmail.mockResolvedValueOnce({ success: false });
    const result = await request(app).post("/public/quotes/quote/token/decision").send({ decision: "accepted" });
    expect(result.body).toEqual({ status: "accepted" });
+   const shipmentIndex = values.mock.calls.findIndex(([row]) => Boolean(row.trackingId));
+   const invoiceIndex = values.mock.calls.findIndex(([row]) => Boolean(row.invoiceNumber));
+   expect(shipmentIndex).toBeGreaterThanOrEqual(0);
+   expect(invoiceIndex).toBeGreaterThan(shipmentIndex);
+   expect(values.mock.calls[shipmentIndex][0]).not.toHaveProperty("invoiceId");
+   expect(linkInvoice).toHaveBeenCalledWith(expect.objectContaining({
+     invoiceId: values.mock.calls[invoiceIndex][0].id, billingStatus: "INVOICED",
+   }));
+   expect(linkInvoice.mock.invocationCallOrder[0]).toBeGreaterThan(values.mock.invocationCallOrder[invoiceIndex]);
    expect(values).toHaveBeenCalledWith(expect.objectContaining({ total: "125.00", status: "draft", customerId: "client" }));
    expect(mocks.invoiceEmail).toHaveBeenCalledWith(expect.objectContaining({ customerEmail: "client@example.com", total: 125 }));
    expect(mocks.ownerEmail).toHaveBeenCalledWith(expect.objectContaining({ recipient: "owner@example.com", text: expect.stringContaining("remains a draft") }));
+ });
+ it("returns success on a repeated acceptance without creating or sending another invoice", async () => {
+   const insert = vi.fn();
+   mocks.invoiceEmail.mockClear();
+   mocks.transaction.mockImplementationOnce(run => run({
+     update: () => ({ set: () => ({ where: () => ({ returning: async () => [] }) }) }),
+     query: { quotesTable: { findFirst: async () => ({ id: "quote", status: "accepted" }) } },
+     insert,
+   }));
+   const result = await request(app).post("/public/quotes/quote/token/decision").send({ decision: "accepted" });
+   expect(result.body).toEqual({ status: "accepted" });
+   expect(insert).not.toHaveBeenCalled();
+   expect(mocks.invoiceEmail).not.toHaveBeenCalled();
  });
 });

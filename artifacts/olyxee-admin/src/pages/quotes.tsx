@@ -2,7 +2,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "wouter";
+import { Link, useLocation, useSearch } from "wouter";
 import {
   MoreHorizontal,
   Plus,
@@ -97,7 +97,10 @@ export default function QuotesPage() {
     filter === "archived" ? quote.status === "archived"
       : quote.status !== "archived" && (filter === "all" || (filter === "closed") === closedStatuses.has(quote.status)),
   );
-  const [selected, setSelected] = useState<Quote | null>(null);
+  const [selectedQuote, setSelected] = useState<Quote | null>(null);
+  const [, navigate] = useLocation();
+  const directQuote = new URLSearchParams(useSearch()).get("quotation");
+  const selected = selectedQuote ?? allQuotes.find(quote => quote.id === directQuote) ?? null;
   const [startEditing, setStartEditing] = useState(false);
   const [notice, setNotice] = useState("");
   const [archiveTarget, setArchiveTarget] = useState<Quote | null>(null);
@@ -148,7 +151,7 @@ export default function QuotesPage() {
   if (quotes.isLoading || requests.isLoading || (selected && customers.isLoading)) {
     return <div role="status" aria-label="Loading quotations" className="grid min-h-64 place-items-center"><LoaderCircle aria-hidden="true" className="size-7 text-muted-foreground motion-safe:animate-spin" /></div>;
   }
-  if (selected) return <QuotationWorkspace key={selected.id} startEditing={startEditing} initial={{...incoming, quoteId:selected.id, customerId:selected.customerId, subject: request ? request.subject : undefined, companyName: incoming.companyName || name(selected.customerId), currency: selected.currency}} close={() => { setSelected(null); setStartEditing(false); quotes.refetch(); requests.refetch(); }} />;
+  if (selected) return <QuotationWorkspace key={selected.id} startEditing={startEditing} initial={{...incoming, quoteId:selected.id, customerId:selected.customerId, subject: request ? request.subject : undefined, companyName: incoming.companyName || name(selected.customerId), currency: selected.currency}} close={() => { if (directQuote) navigate("/quotes", { replace: true }); setSelected(null); setStartEditing(false); quotes.refetch(); requests.refetch(); }} />;
   if(activeRfq && rfqCustomer)return <QuotationWorkspace key={activeRfq.id} startEditing initial={{...activeRfq.extractedData,requestId:activeRfq.id,customerId:rfqCustomer.id,companyName:rfqCustomer.companyName || rfqCustomer.fullName,email:rfqCustomer.email}} close={()=>{setActiveRfq(null);setRfqCustomer(null);quotes.refetch();requests.refetch()}}/>;
   if(activeRfq)return <div className="space-y-4"><Button variant="ghost" onClick={()=>setActiveRfq(null)}>Back to quotations</Button><h2 className="text-xl font-semibold">{activeRfq.subject || "Freight enquiry"}</h2><RfqCustomerReview id={activeRfq.id} onLinked={customer=>{setRfqCustomer(customer);requests.refetch()}}/></div>;
   return (

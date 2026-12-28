@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { Router } from "express";
-import { and, desc, eq, gt } from "drizzle-orm";
+import { and, desc, eq, gt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, quoteEventsTable, quoteLineItemsTable, quoteRequestsTable, quoteRevisionsTable, quotesTable, customersTable } from "@workspace/db";
 import { requireAuth, requireMinimumRole } from "../lib/auth";
@@ -8,8 +8,56 @@ import { generateId, generateTrackingId, resolveTrackingPrefix } from "../lib/id
 import { businessesTable, invoicesTable, ordersTable, trackingEventsTable, usersTable } from "@workspace/db";
 import { sendInvoiceEmail, sendQuotationEmail } from "../lib/email";
 import { auditLogsTable } from "@workspace/db";
+import { documentExpiry, documentRetentionDays } from "../lib/document-retention";
 
 const router = Router();
+router.get("/orders/:id/documents", requireAuth, async (req, res) => {
+  const businessId = (req as any).businessId as string;
+  const order = await db.query.ordersTable.findFirst({
+    where: and(eq(ordersTable.id, String(req.params.id)), eq(ordersTable.businessId, businessId)),
+  });
+  if (!order) { res.status(404).json({ error: "Job not found" }); return; }
+  const quotations = await db.select({
+    id: quotesTable.id, reference: quotesTable.reference, requestId: quoteRequestsTable.id,
+    attachments: quoteRequestsTable.attachments, receivedAt: quoteRequestsTable.createdAt,
+  }).from(quotesTable)
+    .leftJoin(quoteRequestsTable, and(eq(quoteRequestsTable.id, quotesTable.requestId), eq(quoteRequestsTable.businessId, businessId)))
+    .where(and(eq(quotesTable.businessId, businessId), or(
+      eq(quotesTable.convertedOrderId, order.id),
+      sql`exists (select 1 from ${quoteEventsTable} where ${quoteEventsTable.quoteId} = ${quotesTable.id}
+        and ${quoteEventsTable.businessId} = ${businessId} and ${quoteEventsTable.type} = 'invoice_created'
+        and ${quoteEventsTable.metadata}->>'orderId' = ${order.id})`,
+    )));
+  const invoice = order.invoiceId ? await db.query.invoicesTable.findFirst({
+    where: and(eq(invoicesTable.id, order.invoiceId), eq(invoicesTable.businessId, businessId)),
+    columns: { id: true, invoiceNumber: true },
+  }) : null;
+  const days = await documentRetentionDays(businessId);
+  res.set("Cache-Control", "private, no-store").json({
+    days,
+    invoice,
+    quotations: quotations.map(({ id, reference }) => ({ id, reference })),
+    files: [...new Map(quotations.flatMap(quote => (quote.attachments ?? []).flatMap((file, index) =>
+      quote.requestId && quote.receivedAt && file.storageKey && documentExpiry(quote.receivedAt, days).getTime() > Date.now() ? [[`${quote.requestId}:${index}`, {
+        name: file.name, expiresAt: documentExpiry(quote.receivedAt, days), url: `/api/quotes/requests/${encodeURIComponent(quote.requestId)}/attachments/${index}`,
+      }] as const] : [],
+    ))).values()],
+  });
+});
+router.put("/settings/document-retention", requireAuth, requireMinimumRole("owner"), async (req, res) => {
+  const parsed = z.number().int().min(1).max(90).safeParse(req.body?.days);
+  if (!parsed.success) { res.status(400).json({ error: "Enter a retention period between 1 and 90 days." }); return; }
+  const businessId = (req as any).businessId as string;
+  await db.transaction(async tx => {
+    await tx.execute(sql`INSERT INTO shipment_document_retention (business_id, days) VALUES (${businessId}, ${parsed.data})
+      ON CONFLICT (business_id) DO UPDATE SET days = EXCLUDED.days`);
+    await tx.insert(auditLogsTable).values({
+      id: generateId(), businessId, userId: (req as any).userId, entityType: "business",
+      entityId: businessId, action: "UPDATE_DOCUMENT_RETENTION", metadata: { days: parsed.data },
+    });
+  });
+  res.json({ days: parsed.data });
+});
 const documentFields = z.object({
   companyName: z.string().optional(), email: z.string().optional(), origin: z.string().optional(),
   destination: z.string().optional(), transportMode: z.string().optional(), cargoType: z.string().optional(),
@@ -234,7 +282,13 @@ router.post("/public/quotes/:id/:token/decision", async (req, res) => {
   const result = await db.transaction(async tx => {
     const [updated] = await tx.update(quotesTable).set({ status: decision.data, acceptedAt: decision.data === "accepted" ? new Date() : null, updatedAt: new Date() }).where(and(eq(quotesTable.id, String(req.params.id)), eq(quotesTable.acceptanceTokenHash, hash), eq(quotesTable.status, "sent"), gt(quotesTable.acceptanceTokenExpiresAt, new Date()))).returning();
     if (updated) await tx.insert(quoteEventsTable).values({ id: generateId(), quoteId: updated.id, businessId: updated.businessId, type: decision.data, metadata: { message: typeof req.body?.message === "string" ? req.body.message.slice(0, 10000) : null } });
-    if (!updated) return null;
+    if (!updated) {
+      const previous = await tx.query.quotesTable.findFirst({
+        where: and(eq(quotesTable.id, String(req.params.id)), eq(quotesTable.acceptanceTokenHash, hash),
+          eq(quotesTable.status, decision.data), gt(quotesTable.acceptanceTokenExpiresAt, new Date())),
+      });
+      return previous ? { quote: previous } : null;
+    }
     if (decision.data !== "accepted") return { quote: updated };
     const businessId = updated.businessId;
     const [customer, business, revision, owners] = await Promise.all([
@@ -251,15 +305,17 @@ router.post("/public/quotes/:id/:token/decision", async (req, res) => {
     const trackingId = generateTrackingId(resolveTrackingPrefix(business.trackingIdPrefix, business.name));
     const now = new Date();
     await tx.insert(ordersTable).values({
-      id: orderId, businessId, customerId: customer.id, invoiceId, trackingId, orderReference: updated.reference,
+      id: orderId, businessId, customerId: customer.id, trackingId, orderReference: updated.reference,
       jobNumber: `JOB-${orderId.slice(0, 14).toUpperCase()}`, origin: fields.origin, destination: fields.destination, cargoType: fields.cargoType,
-      transportMode: fields.transportMode, currentStatus: "ORDER_CONFIRMED", billingStatus: "INVOICED",
+      transportMode: fields.transportMode, currentStatus: "ORDER_CONFIRMED",
     });
     await tx.insert(trackingEventsTable).values({ id: generateId(), orderId, status: "ORDER_CONFIRMED", message: "Quotation accepted" });
     await tx.insert(invoicesTable).values({
       id: invoiceId, businessId, customerId: customer.id, orderId, invoiceNumber, subtotal: updated.subtotal,
       total: updated.total, currency: updated.currency, status: "draft",
     });
+    await tx.update(ordersTable).set({ invoiceId, billingStatus: "INVOICED", updatedAt: now })
+      .where(and(eq(ordersTable.id, orderId), eq(ordersTable.businessId, businessId)));
     await tx.insert(quoteEventsTable).values({
       id: generateId(), quoteId: updated.id, businessId, type: "invoice_created", metadata: { invoiceId, orderId },
     });
