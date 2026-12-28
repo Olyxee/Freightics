@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { ConnectRfqWebsite } from "@/components/connect-rfq-website";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -109,7 +110,8 @@ export default function QuotesPage() {
   );
   const [selectedQuote, setSelected] = useState<Quote | null>(null);
   const [, navigate] = useLocation();
-  const directQuote = new URLSearchParams(useSearch()).get("quotation");
+  const search = new URLSearchParams(useSearch());
+  const directQuote = search.get("quotation");
   const selected = selectedQuote ?? allQuotes.find(quote => quote.id === directQuote) ?? null;
   const [startEditing, setStartEditing] = useState(false);
   const [notice, setNotice] = useState("");
@@ -187,6 +189,8 @@ export default function QuotesPage() {
   </div>;
   return (
     <div className="mx-auto max-w-6xl space-y-5 sm:p-4">
+      <ConnectRfqWebsite mode="prompt" enabled={search.get("connect") === "website" ||
+        allQuotes.some(quote => requests.data?.data.some(request => request.id === quote.requestId && request.source === "manual"))} />
       <div className="relative flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <h1 className="text-2xl font-semibold">Quotations</h1>

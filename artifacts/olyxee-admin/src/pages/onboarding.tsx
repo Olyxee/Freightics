@@ -37,6 +37,7 @@ const EMPLOYEE_RANGES = [
 
 export default function OnboardingPage() {
   const [, setLocation] = useLocation();
+  const [websitePreference, setWebsitePreference] = useState<"website" | "manual" | "">("");
   const { user } = useAuth();
   const { data: business, isLoading } = useBusiness(user?.businessId);
   const updateMutation = useUpdateBusiness();
@@ -112,6 +113,8 @@ export default function OnboardingPage() {
 
   async function finishOnboarding() {
     try {
+      const preference = websitePreference || (form.websiteUrl ? "website" : "manual");
+      await apiFetch("/api/quotes/inbox/setup", { method: "POST", body: { action: preference } });
       await updateMutation.mutateAsync({
         id: user!.businessId,
         name: form.name,
@@ -135,7 +138,7 @@ export default function OnboardingPage() {
         logoUrl: form.logoUrl,
       });
       toast.success("Welcome aboard");
-      setLocation("/dashboard");
+      setLocation(preference === "website" ? "/quotes?connect=website" : "/dashboard");
     } catch (err) {
       const msg =
         err instanceof Error
@@ -338,6 +341,18 @@ export default function OnboardingPage() {
                     />
                   </div>
                   <div className="space-y-2">
+                    <Label htmlFor="website-preference">Does your business have a website?</Label>
+                    <select id="website-preference" value={websitePreference} onChange={event => {
+                      const value = event.currentTarget.value;
+                      setWebsitePreference(value === "website" || value === "manual" ? value : "");
+                      if (value === "manual") setForm(previous => ({ ...previous, websiteUrl: "" }));
+                    }} className="block h-10 w-full rounded-md border bg-background px-3 text-sm">
+                      <option value="">Choose an option</option>
+                      <option value="website">Yes, we have a website</option>
+                      <option value="manual">No, we’ll create quotations manually</option>
+                    </select>
+                  </div>
+                  {websitePreference !== "manual" && <div className="space-y-2">
                     <Label htmlFor="websiteUrl">Website</Label>
                     <Input
                       id="websiteUrl"
@@ -350,7 +365,7 @@ export default function OnboardingPage() {
                       className="h-11"
                       data-testid="input-website"
                     />
-                  </div>
+                  </div>}
                 </div>
               </section>
 
@@ -388,3 +403,4 @@ export default function OnboardingPage() {
     </div>
   );
 }
+import { apiFetch } from "@/lib/api";

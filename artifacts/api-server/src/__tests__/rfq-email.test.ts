@@ -10,7 +10,7 @@ vi.mock("@workspace/db", () => ({
   quoteRequestsTable: {},
   workspaceEmailConnectionsTable: {},
 }));
-vi.mock("../lib/auth", () => ({ requireAuth: vi.fn() }));
+vi.mock("../lib/auth", () => ({ requireAuth: vi.fn(), requireMinimumRole: () => vi.fn() }));
 import router from "../routes/rfq-email";
 
 const app = express();
@@ -20,6 +20,25 @@ const secret = "a-test-secret-used-only-in-unit-tests";
 afterEach(() => {
   vi.unstubAllEnvs();
   fake.transaction.mockReset();
+});
+
+it("verifies a test enquiry only through the inbox resolved by SES", async () => {
+  vi.stubEnv("RFQ_INGEST_SECRET", secret);
+  const set = vi.fn(() => ({ where: vi.fn() }));
+  const writes = vi.fn().mockImplementationOnce(() => ({
+    onConflictDoNothing: () => ({ returning: async () => [{ id: "message" }] }),
+  }));
+  fake.transaction.mockImplementation(async run => run({
+    query: { workspaceEmailConnectionsTable: { findFirst: async () => ({ id: "inbox-b", businessId: "workspace-b" }) } },
+    insert: () => ({ values: writes }),
+    update: () => ({ set }),
+  }));
+  await request(app).post("/internal/rfq-email").set("Authorization", `Bearer ${secret}`).send({
+    messageId: "test-setup", recipient: "inbox@inbound.freightics.olyxee.com", sender: "sender@example.com",
+    subject: "Freight enquiry", body: "FREIGHTICS-a752b6d7-1fa0-4384-ba39-4e8ad5c5496c",
+  }).expect(204);
+  expect(writes).toHaveBeenNthCalledWith(2, expect.objectContaining({ businessId: "workspace-b", source: "email" }));
+  expect(set).toHaveBeenCalledWith(expect.objectContaining({ status: "verified", verificationTokenHash: null }));
 });
 
 it("rejects unauthorized email before database access", async () => {

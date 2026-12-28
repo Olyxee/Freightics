@@ -1,10 +1,10 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { Router } from "express";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { S3Client, GetObjectCommand, GetObjectTaggingCommand } from "@aws-sdk/client-s3";
 import { z } from "zod";
 import { auditLogsTable, db, inboundEmailMessagesTable, quoteRequestsTable, workspaceEmailConnectionsTable } from "@workspace/db";
-import { requireAuth } from "../lib/auth";
+import { requireAuth, requireMinimumRole } from "../lib/auth";
 import { newRfqInbox } from "../lib/rfq-email";
 import { documentExpiry, documentRetentionDays } from "../lib/document-retention";
 
@@ -71,7 +71,19 @@ router.get("/quotes/inbox", requireAuth, async (req, res) => {
       where: eq(workspaceEmailConnectionsTable.businessId, businessId),
     });
   }
-  res.set("Cache-Control", "private, no-store").json({ address: existing?.inboundAddress ?? null });
+  res.set("Cache-Control", "private, no-store").json({ address: existing?.inboundAddress ?? null, verified: Boolean(existing?.verifiedAt), preference: existing?.status ?? null });
+});
+
+router.post("/quotes/inbox/setup", requireAuth, requireMinimumRole("owner"), async (req, res) => {
+  const action = z.enum(["test", "dismissed", "manual", "website"]).safeParse(req.body?.action);
+  if (!action.success) { res.status(400).json({ error: "Choose a website setup option." }); return; }
+  const businessId = (req as any).businessId as string;
+  await db.insert(workspaceEmailConnectionsTable).values(newRfqInbox(businessId)).onConflictDoNothing();
+  const code = action.data === "test" ? `FREIGHTICS-${randomUUID()}` : null;
+  await db.update(workspaceEmailConnectionsTable).set(code
+    ? { verificationTokenHash: createHash("sha256").update(code).digest("hex") }
+    : { status: action.data }).where(and(eq(workspaceEmailConnectionsTable.businessId, businessId), isNull(workspaceEmailConnectionsTable.verifiedAt)));
+  res.set("Cache-Control", "private, no-store").json({ code });
 });
 
 router.post("/quotes/inbox", requireAuth, async (req, res) => {
@@ -120,6 +132,11 @@ router.post("/internal/rfq-email", async (req, res) => {
     await tx.insert(auditLogsTable).values({
       id: randomUUID(), businessId, action: "RECEIVE_RFQ_EMAIL", entityType: "quote_request", entityId: rfqId,
     });
+    for (const code of new Set(`${subject}\n${body}`.match(/\bFREIGHTICS-[0-9a-f-]{36}\b/g) ?? [])) {
+      await tx.update(workspaceEmailConnectionsTable).set({ verifiedAt: new Date(), verificationTokenHash: null, status: "verified" })
+        .where(and(eq(workspaceEmailConnectionsTable.id, inbox.id), eq(workspaceEmailConnectionsTable.businessId, businessId),
+          isNull(workspaceEmailConnectionsTable.verifiedAt), eq(workspaceEmailConnectionsTable.verificationTokenHash, createHash("sha256").update(code).digest("hex"))));
+    }
   });
   res.status(204).end();
 });

@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/contexts/auth-context";
 import { apiFetch } from "@/lib/api";
+import { ConnectRfqWebsite } from "./connect-rfq-website";
 
 /** One workspace-scoped address shared by Settings and Quotations. */
 export function RfqInboxDetails({ enabled = true }: { enabled?: boolean }) {
@@ -28,6 +29,7 @@ export function RfqInboxDetails({ enabled = true }: { enabled?: boolean }) {
 
   return (
     <section className="space-y-4">
+      <ConnectRfqWebsite mode="settings" enabled={enabled} />
       {inbox.isPending ? (
         <p role="status" className="text-sm text-muted-foreground">Loading RFQ inbox…</p>
       ) : inbox.isError || !address ? (
