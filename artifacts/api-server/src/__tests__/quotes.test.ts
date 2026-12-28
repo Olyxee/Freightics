@@ -2,9 +2,9 @@ import { describe, it, expect, vi } from "vitest";
 import express from "express";
 import request from "supertest";
 
-const mocks = vi.hoisted(() => ({ customer: vi.fn(), transaction: vi.fn(), invoiceEmail: vi.fn(), ownerEmail: vi.fn() }));
+const mocks = vi.hoisted(() => ({ customer: vi.fn(), transaction: vi.fn(), invoiceEmail: vi.fn(), ownerEmail: vi.fn(), execute: vi.fn(async () => ({ rows: [] as { timing: string }[] })) }));
 vi.mock("@workspace/db",()=>({
-  db:{query:{customersTable:{findFirst:mocks.customer}},transaction:mocks.transaction},
+  db:{query:{customersTable:{findFirst:mocks.customer}},transaction:mocks.transaction,execute:mocks.execute},
   customersTable:{},quotesTable:{},quoteRequestsTable:{},quoteLineItemsTable:{},quoteRevisionsTable:{},
   quoteEventsTable:{},businessesTable:{},usersTable:{},ordersTable:{},invoicesTable:{},trackingEventsTable:{},
 }));
@@ -60,7 +60,10 @@ describe("quotation write boundaries",()=>{
    expect(result.status).toBe(409);
    expect(update).not.toHaveBeenCalled();
  });
- it("creates the invoice from accepted prices and emails the client and owner", async () => {
+ it.each(["acceptance", "arrival"])("creates the invoice and follows %s invoice timing", async timing => {
+   mocks.execute.mockResolvedValueOnce({ rows: [{ timing }] });
+   mocks.invoiceEmail.mockClear();
+   const queue = vi.fn();
    const values = vi.fn(async (_row: Record<string, unknown>) => undefined);
    const linkInvoice = vi.fn(() => ({ where: async () => undefined }));
    const update = { set: () => ({ where: () => ({ returning: async () => [{
@@ -70,6 +73,7 @@ describe("quotation write boundaries",()=>{
    mocks.transaction.mockImplementationOnce(run => run({
      update: vi.fn().mockReturnValueOnce(update).mockReturnValueOnce({ set: linkInvoice }),
      insert: () => ({ values }),
+     execute: queue,
      select: () => ({ from: () => ({ where: async () => [{ email: "owner@example.com" }] }) }),
      query: {
        customersTable: { findFirst: async () => ({ id: "client", email: "client@example.com" }) },
@@ -77,7 +81,7 @@ describe("quotation write boundaries",()=>{
        quoteRevisionsTable: { findFirst: async () => undefined },
      },
    }));
-   mocks.invoiceEmail.mockResolvedValueOnce({ success: false });
+   mocks.invoiceEmail.mockResolvedValue({ success: false });
    const result = await request(app).post("/public/quotes/quote/token/decision").send({ decision: "accepted" });
    expect(result.body).toEqual({ status: "accepted" });
    const shipmentIndex = values.mock.calls.findIndex(([row]) => Boolean(row.trackingId));
@@ -90,8 +94,16 @@ describe("quotation write boundaries",()=>{
    }));
    expect(linkInvoice.mock.invocationCallOrder[0]).toBeGreaterThan(values.mock.invocationCallOrder[invoiceIndex]);
    expect(values).toHaveBeenCalledWith(expect.objectContaining({ total: "125.00", status: "draft", customerId: "client" }));
-   expect(mocks.invoiceEmail).toHaveBeenCalledWith(expect.objectContaining({ customerEmail: "client@example.com", total: 125 }));
-   expect(mocks.ownerEmail).toHaveBeenCalledWith(expect.objectContaining({ recipient: "owner@example.com", text: expect.stringContaining("remains a draft") }));
+   expect(values.mock.calls[shipmentIndex][0]).toHaveProperty("billingType", timing === "arrival" ? "POSTPAID" : "PREPAID");
+   if (timing === "arrival") {
+     expect(queue).toHaveBeenCalledOnce();
+     expect(mocks.invoiceEmail).not.toHaveBeenCalled();
+     expect(mocks.ownerEmail).toHaveBeenCalledWith(expect.objectContaining({ recipient: "owner@example.com", text: expect.stringContaining("reaches its destination") }));
+   } else {
+     expect(queue).not.toHaveBeenCalled();
+     expect(mocks.invoiceEmail).toHaveBeenCalledWith(expect.objectContaining({ customerEmail: "client@example.com", total: 125 }));
+     expect(mocks.ownerEmail).toHaveBeenCalledWith(expect.objectContaining({ recipient: "owner@example.com", text: expect.stringContaining("remains a draft") }));
+   }
  });
  it("returns success on a repeated acceptance without creating or sending another invoice", async () => {
    const insert = vi.fn();

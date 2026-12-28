@@ -45,21 +45,21 @@ describe("invoice email delivery", () => {
     const payload = mocks.send.mock.calls[0][0];
     expect(payload.from).toBe("Acme Freight <notifications@olyxee.com>");
     expect(payload.replyTo).toBe("accounts@acmefreight.test");
-    expect(payload.html).toContain("Hi Thabo Nkosi,");
-    expect(payload.html).toContain("Please find your invoice attached to this email as a PDF");
+    expect(payload.html).toContain("Hi Thabo,");
+    expect(payload.html).toContain(`I’ve attached invoice ${invoice.invoiceNumber} as a PDF.`);
     // Data-URL logos belong in the attached PDF, not the email HTML. Large
     // inline base64 images are rejected or stripped by email providers.
     expect(payload.html).not.toContain("data:image/");
     expect(payload.html).toContain("Acme Freight");
     expect(payload.html).not.toContain("Payment details");
-    expect(payload.html).not.toContain("INV-20260822-TEST01");
     expect(payload.html).not.toContain("JOB-20260822-X7KM");
     expect(payload.subject).toBe("Your invoice from Acme Freight");
-    expect(payload.text).toContain("Please find your invoice attached to this email as a PDF");
+    expect(payload.text).toContain(`I’ve attached invoice ${invoice.invoiceNumber} as a PDF.`);
     expect(payload.attachments).toHaveLength(1);
     expect(payload.attachments[0].filename).toBe("INV-20260822-TEST01.pdf");
     expect(Buffer.isBuffer(payload.attachments[0].content)).toBe(true);
     expect(payload.attachments[0].content.subarray(0, 4).toString()).toBe("%PDF");
+    expect(payload.attachments[0].content.toString("latin1").match(/\/Type\s*\/Page\b/g)).toHaveLength(1);
     expect(payload.attachments[0].content.toString("latin1")).toContain("/Subtype /Image");
   });
 

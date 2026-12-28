@@ -64,8 +64,8 @@ export default function PublicQuotation() {
       {q.terms && <section className="mt-7 text-sm"><h2 className="mb-2 font-semibold">Terms, exclusions & payment conditions</h2><p className="whitespace-pre-wrap break-words">{q.terms}</p></section>}
       </article>
       {status === "sent" ? <div className="flex flex-wrap gap-2">
-        <Button disabled={decision.isPending} onClick={() => decision.mutate("accepted")}>Accept quotation</Button>
-        <Button variant="outline" disabled={decision.isPending} onClick={() => decision.mutate("rejected")}>Decline quotation</Button>
+        <Button className="bg-blue-700 text-white hover:bg-blue-800" disabled={decision.isPending} onClick={() => decision.mutate("accepted")}>{decision.isPending && decision.variables === "accepted" ? "Accepting…" : "Accept quotation"}</Button>
+        <Button variant="outline" className="border-red-300 text-red-700 hover:bg-red-50 hover:text-red-800 dark:border-red-900 dark:text-red-300 dark:hover:bg-red-950" disabled={decision.isPending} onClick={() => decision.mutate("rejected")}>{decision.isPending && decision.variables === "rejected" ? "Declining…" : "Decline quotation"}</Button>
       </div> : <p role="status">Quotation {status === "rejected" ? "declined" : status?.replaceAll("_", " ")}.</p>}
       {decision.isError && <p role="alert">{decision.error instanceof ApiError && decision.error.status === 409
         ? "This quotation has changed or is no longer open. Reload the page to see its current status."

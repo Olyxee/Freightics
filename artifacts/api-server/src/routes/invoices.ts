@@ -7,6 +7,7 @@ import { getPublicTrackingBase } from "../lib/public-urls";
 import { generateId } from "../lib/id";
 import { canConfirmInvoicePaid } from "../lib/invoice-workflow";
 import { sendInvoiceEmail } from "../lib/email";
+import { invoiceAwaitsArrival } from "../lib/arrival-invoicing";
 import { sendInvoiceSms } from "../lib/invoice-notifications";
 import { sendOrderSms } from "../lib/order-notifications";
 import { buildLifecycleSmsBody } from "../lib/sms-templates";
@@ -124,6 +125,9 @@ router.post("/invoices/:invoiceId/send",requireAuth,requireMinimumRole("admin"),
     db.query.businessesTable.findFirst({where:eq(businessesTable.id,businessId)}),
   ]);
   if(!order||!customer||!business){res.status(409).json({error:"Invoice customer or order details are incomplete"});return;}
+  if (invoice.status === "draft" && await invoiceAwaitsArrival(invoice.id)) {
+    res.status(409).json({ error: "Automatic delivery is scheduled for this invoice. Freightics will send it after shipment arrival." }); return;
+  }
   // SaaS branding is always resolved from the authenticated workspace. Prefer
   // its current Branding logo; invoiceLogoUrl remains a legacy fallback for
   // businesses that uploaded a logo before the shared branding profile existed.

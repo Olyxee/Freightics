@@ -1,3 +1,5 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { apiFetch } from "@/lib/api";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTheme } from "@/contexts/theme-context";
 import { Button } from "@/components/ui/button";
@@ -534,6 +536,32 @@ function formatPaymentDetails(profile:typeof EMPTY_INVOICE_PROFILE){
   return [["Bank",profile.bank],["Account Name",profile.accountName],["Account Number",profile.accountNumber],["Branch Code",profile.branchCode],["Account Type",profile.accountType]].filter(([,value])=>value.trim()).map(([label,value])=>`${label}: ${value.trim()}`).concat(profile.paymentExtra.trim()?profile.paymentExtra.trim():[]).join("\n");
 }
 
+function QuotationInvoiceTiming() {
+  const { user } = useAuth();
+  const client = useQueryClient();
+  const queryKey = ["quotation-invoice-timing", user?.businessId];
+  const timing = useQuery({
+    queryKey, enabled: !!user?.businessId,
+    queryFn: () => apiFetch<{ timing: "acceptance" | "arrival" }>("/api/settings/quotation-invoice-timing"),
+  });
+  const save = useMutation({
+    mutationFn: (value: string) => apiFetch<{ timing: "acceptance" | "arrival" }>("/api/settings/quotation-invoice-timing", { method: "PUT", body: { timing: value } }),
+    onSuccess: data => { client.setQueryData(queryKey, data); toast.success("Invoice timing saved"); },
+    onError: (error: Error) => toast.error(error.message),
+  });
+  return <div className="space-y-2 rounded-2xl border border-border/60 bg-card p-5">
+    <Label htmlFor="quotation-invoice-timing">Send the invoice automatically</Label>
+    {timing.isError ? <Button type="button" variant="outline" size="sm" onClick={() => timing.refetch()}>Retry loading invoice timing</Button> :
+      <select id="quotation-invoice-timing" value={timing.data?.timing ?? ""} disabled={!timing.data || save.isPending || user?.role !== "owner"}
+        onChange={event => save.mutate(event.target.value)} className="block min-h-10 max-w-full rounded-md border border-input bg-background px-3 text-sm">
+        {!timing.data && <option value="">Loading…</option>}
+        <option value="acceptance">When the quotation is accepted</option>
+        <option value="arrival">When the shipment arrives at its destination</option>
+      </select>}
+    <p className="text-xs text-muted-foreground">{save.isPending ? "Saving…" : "Applies to newly accepted quotations. Workspace owners can change this setting."}</p>
+  </div>;
+}
+
 function InvoiceProfileSection() {
   const { user }=useAuth(); const { data:business }=useBusiness(user?.businessId); const save=useUpdateBusiness();
   const [profile,setProfile]=useState(EMPTY_INVOICE_PROFILE);
@@ -549,6 +577,7 @@ function InvoiceProfileSection() {
   return <SectionShell icon={CreditCard} tint={TINTS.green} title="Invoice Settings" description="Configure the information shown on invoices you send to your customers. This is not where you pay Olyxee.">
     <form onSubmit={submit} className="mx-auto max-w-5xl">
       <div className="space-y-4 p-4 sm:p-6">
+        <QuotationInvoiceTiming />
         <div className="flex flex-col gap-5 rounded-2xl border border-border/60 bg-muted/25 p-5 sm:flex-row sm:items-center">
           <div className="relative flex h-20 w-20 shrink-0 items-center justify-center rounded-full" style={{background:`conic-gradient(hsl(var(--primary)) ${readiness}%, hsl(var(--muted)) 0)`}}><div className="flex h-16 w-16 items-center justify-center rounded-full bg-background text-lg font-bold">{readiness}%</div></div>
           <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="text-base font-semibold">{readiness===100?"Ready to issue invoices":"Finish your invoice profile"}</h3>{readiness===100?<span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-600">Ready</span>:null}</div><p className="mt-1 text-sm text-muted-foreground">{readiness===100?"Your invoices have the essential business and payment information.":`${ready} of 8 essentials complete. Add ${missing.slice(0,3).join(", ")}${missing.length>3?" and a few more details":""}.`}</p><div className="mt-3 flex flex-wrap gap-2"><span className="rounded-full bg-background px-2.5 py-1 text-xs font-medium">Issuing business {issuerReady}/5</span><span className="rounded-full bg-background px-2.5 py-1 text-xs font-medium">Bank details {bankReady}/3</span></div></div>

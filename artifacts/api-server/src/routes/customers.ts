@@ -1,7 +1,12 @@
 import { Router } from "express";
-import { db, customersTable, ordersTable, auditLogsTable } from "@workspace/db";
-import { eq, and, ilike, or, desc, asc, sql, isNotNull, isNull, ne } from "drizzle-orm";
-import { requireAuth } from "../lib/auth";
+import {
+  db, customersTable, ordersTable, auditLogsTable, invoicesTable, jobCostsTable,
+  callRecordsTable, emailNotificationsTable, smsNotificationsTable, trackingEventsTable,
+  notificationEventsTable, notificationDeliveriesTable, quotesTable, quoteRequestsTable,
+  quoteEventsTable, quoteLineItemsTable, quoteRevisionsTable,
+} from "@workspace/db";
+import { eq, and, ilike, or, desc, asc, sql, isNotNull, isNull, ne, inArray } from "drizzle-orm";
+import { requireAuth, requireMinimumRole } from "../lib/auth";
 import { generateId } from "../lib/id";
 import { CreateCustomerBody, UpdateCustomerBody } from "@workspace/api-zod";
 
@@ -236,18 +241,51 @@ router.put("/customers/:customerId", requireAuth, async (req, res) => {
   }
 });
 
-router.delete("/customers/:customerId", requireAuth, async (req, res) => {
+router.delete("/customers/:customerId", requireAuth, requireMinimumRole("admin"), async (req, res) => {
   try {
     const businessId = (req as any).businessId, userId = (req as any).userId;
     const customerId = String(req.params.customerId);
-    const customer = await db.query.customersTable.findFirst({ where: and(eq(customersTable.id, customerId), eq(customersTable.businessId, businessId)) });
-    if (!customer) { res.status(404).json({ error: "Customer not found" }); return; }
-    const linked = await db.select({ count: sql<number>`count(*)::int` }).from(ordersTable).where(and(eq(ordersTable.customerId, customerId), eq(ordersTable.businessId, businessId)));
-    if ((linked[0]?.count ?? 0) > 0) { res.status(409).json({ error: "Delete this customer's orders before deleting the customer", linkedOrders: linked[0]?.count }); return; }
-    await db.transaction(async tx => {
-      await tx.delete(customersTable).where(and(eq(customersTable.id, customerId), eq(customersTable.businessId, businessId)));
-      await tx.insert(auditLogsTable).values({ id: generateId(), businessId, userId, action: "DELETE_CUSTOMER", entityType: "customer", entityId: customerId, metadata: { fullName: customer.fullName, email: customer.email } });
+    const deleted = await db.transaction(async tx => {
+      const client = and(eq(customersTable.id, customerId), eq(customersTable.businessId, businessId));
+      const [customer] = await tx.select({ id: customersTable.id }).from(customersTable).where(client).for("update");
+      if (!customer) return false;
+      const jobs = and(eq(ordersTable.customerId, customerId), eq(ordersTable.businessId, businessId));
+      const orderIds = (await tx.select({ id: ordersTable.id }).from(ordersTable).where(jobs).for("update")).map(row => row.id);
+      const invoiceScope = and(eq(invoicesTable.businessId, businessId), or(
+        eq(invoicesTable.customerId, customerId), inArray(invoicesTable.orderId, orderIds),
+      ));
+      const invoiceIds = (await tx.select({ id: invoicesTable.id }).from(invoicesTable).where(invoiceScope)).map(row => row.id);
+      const quoteScope = and(eq(quotesTable.businessId, businessId), eq(quotesTable.customerId, customerId));
+      const quoteIds = (await tx.select({ id: quotesTable.id }).from(quotesTable).where(quoteScope)).map(row => row.id);
+      if (quoteIds.length) {
+        await tx.delete(quoteEventsTable).where(and(eq(quoteEventsTable.businessId, businessId), inArray(quoteEventsTable.quoteId, quoteIds)));
+        await tx.delete(quoteLineItemsTable).where(inArray(quoteLineItemsTable.quoteId, quoteIds));
+        await tx.delete(quoteRevisionsTable).where(inArray(quoteRevisionsTable.quoteId, quoteIds));
+        await tx.delete(quotesTable).where(quoteScope);
+      }
+      await tx.update(quoteRequestsTable).set({ customerId: null }).where(and(eq(quoteRequestsTable.businessId, businessId), eq(quoteRequestsTable.customerId, customerId)));
+      if (orderIds.length) {
+        const events = tx.select({ id: notificationEventsTable.id }).from(notificationEventsTable).where(inArray(notificationEventsTable.orderId, orderIds));
+        await tx.delete(notificationDeliveriesTable).where(inArray(notificationDeliveriesTable.eventId, events));
+        await tx.delete(notificationEventsTable).where(inArray(notificationEventsTable.orderId, orderIds));
+        await tx.delete(callRecordsTable).where(inArray(callRecordsTable.orderId, orderIds));
+        await tx.delete(emailNotificationsTable).where(inArray(emailNotificationsTable.orderId, orderIds));
+        await tx.delete(smsNotificationsTable).where(inArray(smsNotificationsTable.orderId, orderIds));
+        await tx.delete(trackingEventsTable).where(inArray(trackingEventsTable.orderId, orderIds));
+        await tx.delete(jobCostsTable).where(and(eq(jobCostsTable.businessId, businessId), inArray(jobCostsTable.orderId, orderIds)));
+        await tx.update(quotesTable).set({ convertedOrderId: null }).where(and(eq(quotesTable.businessId, businessId), inArray(quotesTable.convertedOrderId, orderIds)));
+      }
+      if (invoiceIds.length) {
+        await tx.update(quotesTable).set({ convertedInvoiceId: null }).where(and(eq(quotesTable.businessId, businessId), inArray(quotesTable.convertedInvoiceId, invoiceIds)));
+        await tx.update(ordersTable).set({ invoiceId: null }).where(and(eq(ordersTable.businessId, businessId), inArray(ordersTable.invoiceId, invoiceIds)));
+        await tx.delete(invoicesTable).where(invoiceScope);
+      }
+      await tx.delete(ordersTable).where(jobs);
+      await tx.delete(customersTable).where(client);
+      await tx.insert(auditLogsTable).values({ id: generateId(), businessId, userId, action: "DELETE_CUSTOMER", entityType: "customer", entityId: customerId, metadata: { orders: orderIds.length, invoices: invoiceIds.length, quotations: quoteIds.length } });
+      return true;
     });
+    if (!deleted) { res.status(404).json({ error: "Client not found" }); return; }
     res.status(204).send();
   } catch (err) { req.log.error({ err }, "Failed to delete customer"); res.status(500).json({ error: "Internal server error" }); }
 });

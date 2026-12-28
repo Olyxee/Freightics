@@ -1,3 +1,4 @@
+import { DeleteClientDialog } from "@/components/delete-client-dialog";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
@@ -12,8 +13,6 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Building2, Mail, MapPin, MoreHorizontal, Phone, Plus, ReceiptText, Search, Trash2, UserRound, Users } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
 import { safeFormatDate } from "@/lib/date-utils";
 
@@ -102,15 +101,9 @@ export function CreateCustomerDialog({ onSuccess, businessId, prefill, onCreated
 //   "no"   → hasX=false
 function CustomerActions({ id, name }: { id: string; name: string }) {
   const [, navigate] = useLocation();
-  const cache = useQueryClient();
-  const remove = useMutation({
-    mutationFn: () => apiFetch(`/api/customers/${encodeURIComponent(id)}`, { method: "DELETE" }),
-    onSuccess: async () => {
-      await cache.invalidateQueries({ queryKey: ["customers"] });
-      toast.success("Customer deleted");
-    },
-    onError: (error: Error) => toast.error(error.message),
-  });
+  const { user } = useAuth();
+  const canDelete = user?.role === "owner" || user?.role === "admin";
+  const [deleteOpen, setDeleteOpen] = useState(false);
   return (
     <div onClick={event => event.stopPropagation()}>
       <DropdownMenu>
@@ -119,11 +112,10 @@ function CustomerActions({ id, name }: { id: string; name: string }) {
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           <DropdownMenuItem onSelect={() => navigate(`/customers/${id}`)}>View customer</DropdownMenuItem>
-          <DropdownMenuItem disabled={remove.isPending} onSelect={() => {
-            if (window.confirm(`Permanently delete ${name}?`)) remove.mutate();
-          }}><Trash2 aria-hidden="true" className="mr-2 h-4 w-4" /> Delete</DropdownMenuItem>
+          {canDelete && <DropdownMenuItem className="text-destructive" onSelect={() => setDeleteOpen(true)}><Trash2 aria-hidden="true" className="mr-2 h-4 w-4" /> Delete client</DropdownMenuItem>}
         </DropdownMenuContent>
       </DropdownMenu>
+      {canDelete && <DeleteClientDialog id={id} name={name} open={deleteOpen} onClose={() => setDeleteOpen(false)} />}
     </div>
   );
 }

@@ -24,7 +24,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import {
   ArrowLeft, Boxes, Check, ChevronDown, CircleCheck,
-  ClipboardCheck, Clock, Copy, CreditCard, Ellipsis, ExternalLink, FileText,
+  ArrowRight, ClipboardCheck, Clock, Container, Copy, CreditCard, Ellipsis, ExternalLink, FileText,
   History, LayoutDashboard, Lock, Mail, MapPin, Package, PackageX, Pencil,
   Plane, Plus, Receipt, Route, ScanBarcode, Send, ShieldCheck, Ship, Trash2,
   TriangleAlert, Truck, UserRound, Warehouse,
@@ -703,17 +703,24 @@ function ShipmentJourney({ mode, status, events }: { mode: string | null; status
   const nearby = index < 0 ? [currentStatus, ...(next ? [next] : [])] : flow.slice(start, start + 4);
 
   return <JobPanel title="Shipment journey" icon={Route}>
-    <ol className="flex">
+    <ol className="isolate flex rounded-xl bg-muted/35 px-1 py-4 sm:px-3">
       {nearby.map((stage, position) => {
         const current = stage === currentStatus;
         const isNext = stage === next;
         const event = latestByStatus.get(stage);
         const hasIssue = Boolean(event?.exception_type) || (current && index < 0);
         const Icon = hasIssue ? TriangleAlert : milestoneIcon(stage, mode);
+        const reached = index >= 0 && start + position <= index;
+        const tone = hasIssue ? "border-amber-500/30 bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200"
+          : current ? "border-primary bg-primary text-primary-foreground shadow-md shadow-primary/20"
+          : isNext ? "border-primary/35 bg-card text-primary"
+          : reached ? "border-emerald-500/25 bg-card text-emerald-700 dark:text-emerald-400"
+          : "border-border bg-card text-muted-foreground/65";
         return <li key={stage} aria-current={current ? "step" : undefined} className="relative min-w-0 flex-1 px-1 text-center">
-          {position > 0 && <span aria-hidden="true" className="absolute right-1/2 top-4 h-px w-full bg-border" />}
-          <span className={`relative mx-auto grid size-8 place-items-center rounded-full ring-4 ring-card ${current ? "bg-primary text-primary-foreground" : isNext ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground/65"} ${hasIssue ? "!bg-amber-500/15 !text-amber-700 dark:!text-amber-300" : ""}`}>
-            <Icon aria-hidden="true" className="size-4" />
+          {position > 0 && <span aria-hidden="true" className={`absolute right-1/2 top-5 -z-10 w-full border-t-2 ${reached ? "border-emerald-500/45" : "border-dashed border-muted-foreground/30"}`} />}
+          {position > 0 && <ArrowRight aria-hidden="true" className={`absolute left-0 top-5 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-card ${reached ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground/65"}`} />}
+          <span className={`relative mx-auto grid size-10 place-items-center rounded-xl border ${tone}`}>
+            <Icon aria-hidden="true" className="size-5" />
           </span>
           <p className={`mt-2 break-words text-xs ${current || isNext ? "font-semibold" : "text-muted-foreground"}`}>{getStatusVisual(stage).label}</p>
           {(current || isNext) && <span className="block text-[11px] text-muted-foreground">{current ? "Current" : "Next"}</span>}
@@ -726,10 +733,10 @@ function ShipmentJourney({ mode, status, events }: { mode: string | null; status
         <ChevronDown aria-hidden="true" className="size-4 group-open:rotate-180 motion-safe:transition-transform" /> All milestones
       </summary>
       <ol className="mt-2 divide-y divide-border/50">
-        {flow.map((stage, position) => {
+        {flow.map(stage => {
           const event = latestByStatus.get(stage);
           const current = stage === currentStatus;
-          const Icon = event?.exception_type ? TriangleAlert : current ? MapPin : position < index || event ? CircleCheck : Clock;
+          const Icon = event?.exception_type ? TriangleAlert : milestoneIcon(stage, mode);
           return <li key={stage} aria-current={current ? "step" : undefined} className={`flex flex-wrap items-center gap-x-2 gap-y-1 py-2 text-xs ${current ? "font-semibold text-primary" : "text-muted-foreground"}`}>
             <Icon aria-hidden="true" className="size-4 shrink-0" />
             <span>{getStatusVisual(stage).label}</span>
@@ -742,11 +749,18 @@ function ShipmentJourney({ mode, status, events }: { mode: string | null; status
 }
 
 function milestoneIcon(stage: string, mode: string | null) {
-  const status = stage.toUpperCase();
-  return status.includes("CUSTOMS") ? ShieldCheck
-          : status.includes("DELIVERED") ? CircleCheck : status.includes("WAREHOUSE") ? Warehouse
-          : status.includes("COLLECT") ? Truck : status.includes("TRANSIT") ? mode === "SEA" ? Ship : mode === "AIR" ? Plane : Truck
-          : status.includes("PAYMENT") ? CreditCard : status.includes("CONFIRMED") ? ClipboardCheck : getStatusVisual(stage).icon;
+  const status = normalizeLogisticsStatus(stage.toUpperCase());
+  if (status.includes("DELIVERED")) return CircleCheck;
+  if (status.includes("ARRIVED")) return MapPin;
+  if (status.includes("CUSTOMS")) return ShieldCheck;
+  if (status.includes("WAREHOUSE") || status === "RECEIVED_FROM_SUPPLIER") return Warehouse;
+  if (status === "LOADING") return Container;
+  if (status === "PREPARING_FOR_SHIPMENT") return Boxes;
+  if (status.includes("COLLECT")) return Truck;
+  if (status.includes("TRANSIT") || status === "DEPARTED") return mode === "SEA" ? Ship : mode === "AIR" ? Plane : Truck;
+  if (status.includes("PAYMENT") || status === "VAT_DUTY_PAID") return CreditCard;
+  if (status.includes("CONFIRMED")) return ClipboardCheck;
+  return getStatusVisual(stage).icon;
 }
 
 function ShipmentPieces({ boxes }: { boxes: { weightKg: number; lengthCm?: number; widthCm?: number; heightCm?: number }[] | null }) {

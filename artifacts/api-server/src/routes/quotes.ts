@@ -9,8 +9,19 @@ import { businessesTable, invoicesTable, ordersTable, trackingEventsTable, users
 import { sendInvoiceEmail, sendQuotationEmail } from "../lib/email";
 import { auditLogsTable } from "@workspace/db";
 import { documentExpiry, documentRetentionDays } from "../lib/document-retention";
+import { invoiceDueDate, quotationInvoiceTiming } from "../lib/arrival-invoicing";
 
 const router = Router();
+router.get("/settings/quotation-invoice-timing", requireAuth, async (req, res) => {
+  res.json({ timing: await quotationInvoiceTiming((req as any).businessId) });
+});
+router.put("/settings/quotation-invoice-timing", requireAuth, requireMinimumRole("owner"), async (req, res) => {
+  const timing = z.enum(["acceptance", "arrival"]).safeParse(req.body?.timing);
+  if (!timing.success) { res.status(400).json({ error: "Choose when to send the invoice." }); return; }
+  await db.execute(sql`INSERT INTO quotation_invoice_settings (business_id, timing)
+    VALUES (${(req as any).businessId}, ${timing.data}) ON CONFLICT (business_id) DO UPDATE SET timing = EXCLUDED.timing`);
+  res.json({ timing: timing.data });
+});
 router.get("/orders/:id/documents", requireAuth, async (req, res) => {
   const businessId = (req as any).businessId as string;
   const order = await db.query.ordersTable.findFirst({
@@ -235,14 +246,16 @@ router.post("/quotes/:id/send", requireAuth, requireMinimumRole("admin"), async 
     const link = `${origin}/quotation/${quote.id}/${token}`;
     const expiresAt = new Date(Math.min(Date.now() + 7 * 86400000, quote.validUntil?.getTime() ?? Infinity));
     if (expiresAt <= new Date()) return { status: 422, error: "Update the quotation validity before sending" };
-    const subject = `Freight quotation ${quote.reference}`;
-    const text = [business.name, subject, `Prepared for ${customer.fullName}`, "",
-      ...items.map(item => `${item.description} — ${item.quantity} × ${quote.currency} ${item.unitPrice} = ${item.amount}`),
-      "", `Total: ${quote.currency} ${quote.total}`,
-      quote.validUntil ? `Valid until: ${quote.validUntil.toISOString().slice(0, 10)}` : "",
-      quote.terms ?? "", "View, accept or decline your quotation online:", link, business.supportEmail ?? ""].filter(Boolean).join("\n");
+    const subject = `Your freight quotation · ${quote.reference}`;
+    const name = customer.fullName.trim().split(/\s+/)[0] || "there";
+    const total = new Intl.NumberFormat("en-ZA", { style: "currency", currency: quote.currency }).format(Number(quote.total));
+    const route = [quotationDetails(revision?.snapshot).origin, quotationDetails(revision?.snapshot).destination].filter(Boolean).join(" → ");
+    const intro = route ? `I’ve put together a quote for your shipment (${route}). The total is ${total}.`
+      : `I’ve put together a quote for your shipment. The total is ${total}.`;
+    const reply = "If anything needs changing or you’d like to talk through the charges, just reply to this email.";
     const escapeHtml = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-    const html = `<p>Hello ${escapeHtml(customer.fullName)},</p><p>${escapeHtml(business.name)} prepared freight quotation ${escapeHtml(quote.reference)} for you.</p><p><a href="${escapeHtml(link)}">View your quotation</a></p><p>You can review the charges and accept or decline online.</p>`;
+    const text = [`Hi ${name},`, intro, `You can review the breakdown and let us know if you’d like to go ahead here: ${link}`, reply, `Thanks,\nThe ${business.name} team`].join("\n\n");
+    const html = `<div style="max-width:520px;margin:0 auto;font:15px/1.6 Arial,sans-serif;color:#1f2937"><p>Hi ${escapeHtml(name)},</p><p>${escapeHtml(intro)}</p><p>You can review the breakdown and let us know if you’d like to go ahead.</p><p><a href="${escapeHtml(link)}" style="display:inline-block;padding:10px 16px;border-radius:6px;background:#2563eb;color:#fff;text-decoration:none">Review quotation</a></p><p>${escapeHtml(reply)}</p><p>Thanks,<br>The ${escapeHtml(business.name)} team</p></div>`;
     const delivery = await sendQuotationEmail({ businessId, businessName: business.name,
       replyToEmail: business.supportEmail, recipient: recipient.data, subject, text, html });
     if (delivery.configurationMissing) return { status: 503, error: "Quotation delivery is unavailable because outbound email is not configured. Your quotation is saved and can be sent once email is set up." };
@@ -291,11 +304,12 @@ router.post("/public/quotes/:id/:token/decision", async (req, res) => {
     }
     if (decision.data !== "accepted") return { quote: updated };
     const businessId = updated.businessId;
-    const [customer, business, revision, owners] = await Promise.all([
+    const [customer, business, revision, owners, timing] = await Promise.all([
       tx.query.customersTable.findFirst({ where: and(eq(customersTable.id, updated.customerId), eq(customersTable.businessId, businessId)) }),
       tx.query.businessesTable.findFirst({ where: eq(businessesTable.id, businessId) }),
       tx.query.quoteRevisionsTable.findFirst({ where: and(eq(quoteRevisionsTable.quoteId, updated.id), eq(quoteRevisionsTable.version, updated.version)), orderBy: desc(quoteRevisionsTable.createdAt) }),
       tx.select({ email: usersTable.email }).from(usersTable).where(and(eq(usersTable.businessId, businessId), eq(usersTable.role, "owner"))),
+      quotationInvoiceTiming(businessId),
     ]);
     if (!customer || !business) throw new Error("Quotation workspace or client is unavailable");
     const fields = quotationDetails(revision?.snapshot);
@@ -304,33 +318,37 @@ router.post("/public/quotes/:id/:token/decision", async (req, res) => {
     const invoiceNumber = `INV-${invoiceId.slice(0, 14).toUpperCase()}`;
     const trackingId = generateTrackingId(resolveTrackingPrefix(business.trackingIdPrefix, business.name));
     const now = new Date();
+    const deferred = timing === "arrival";
+    const dueDate = deferred ? null : invoiceDueDate(business.invoicePaymentTerms, now);
     await tx.insert(ordersTable).values({
       id: orderId, businessId, customerId: customer.id, trackingId, orderReference: updated.reference,
       jobNumber: `JOB-${orderId.slice(0, 14).toUpperCase()}`, origin: fields.origin, destination: fields.destination, cargoType: fields.cargoType,
-      transportMode: fields.transportMode, currentStatus: "ORDER_CONFIRMED",
+      transportMode: fields.transportMode, currentStatus: "ORDER_CONFIRMED", billingType: deferred ? "POSTPAID" : "PREPAID",
     });
     await tx.insert(trackingEventsTable).values({ id: generateId(), orderId, status: "ORDER_CONFIRMED", message: "Quotation accepted" });
     await tx.insert(invoicesTable).values({
       id: invoiceId, businessId, customerId: customer.id, orderId, invoiceNumber, subtotal: updated.subtotal,
-      total: updated.total, currency: updated.currency, status: "draft",
+      total: updated.total, currency: updated.currency, status: "draft", dueDate,
     });
+    if (deferred) await tx.execute(sql`INSERT INTO arrival_invoice_jobs (invoice_id, recipient)
+      VALUES (${invoiceId}, ${fields.email?.trim() || customer.email})`);
     await tx.update(ordersTable).set({ invoiceId, billingStatus: "INVOICED", updatedAt: now })
       .where(and(eq(ordersTable.id, orderId), eq(ordersTable.businessId, businessId)));
     await tx.insert(quoteEventsTable).values({
       id: generateId(), quoteId: updated.id, businessId, type: "invoice_created", metadata: { invoiceId, orderId },
     });
-    return { quote: updated, workflow: { invoiceId, invoiceNumber, orderId, trackingId, now, fields, business, customer, owners } };
+    return { quote: updated, workflow: { invoiceId, invoiceNumber, orderId, trackingId, now, fields, business, customer, owners, deferred, dueDate } };
   });
   if (!result) { res.status(409).json({ error: "Quote is no longer available for a decision" }); return; }
   if (result.workflow) {
-    const { invoiceId, invoiceNumber, orderId, trackingId, now, fields, business, customer, owners } = result.workflow;
+    const { invoiceId, invoiceNumber, orderId, trackingId, now, fields, business, customer, owners, deferred, dueDate } = result.workflow;
     const { quote } = result;
     try {
       const billingReady = Boolean((business.invoiceLegalName || business.name).trim() && (business.invoiceAddress || business.location)?.trim());
-      const delivery = billingReady ? await sendInvoiceEmail({
+      const delivery = !deferred && billingReady ? await sendInvoiceEmail({
         businessId: business.id, senderBusinessName: business.name, customerEmail: fields.email?.trim() || customer.email,
         customerName: customer.fullName, customerAddress: customer.address, customerPhone: customer.phone,
-        invoiceNumber, createdAt: now, dueDate: now, description: fields.cargoType || `Freight services · ${quote.reference}`,
+        invoiceNumber, createdAt: now, dueDate: dueDate ?? now, description: fields.cargoType || `Freight services · ${quote.reference}`,
         serviceDetails: "", quantity: 1, subtotal: Number(quote.subtotal), additionalCharges: Number(quote.total) - Number(quote.subtotal),
         total: Number(quote.total), currency: quote.currency, businessName: business.invoiceLegalName || business.name,
         supportEmail: business.invoiceEmail || business.supportEmail || "", businessPhone: business.invoicePhone || business.phone,
@@ -347,11 +365,13 @@ router.post("/public/quotes/:id/:token/decision", async (req, res) => {
           await tx.update(ordersTable).set({ billingStatus: "AWAITING_PAYMENT", updatedAt: sentAt }).where(and(eq(ordersTable.id, orderId), eq(ordersTable.businessId, business.id), eq(ordersTable.billingStatus, "INVOICED")));
         });
       }
-      const message = `Quotation ${quote.reference} was accepted. Shipment ${trackingId} and invoice ${invoiceNumber} were created. ${delivery.success ? "The invoice was emailed to the client." : "The invoice remains a draft. Review the billing details in Finance and send it to the client."} Review the shipment and complete any missing operational details.`;
+      const invoiceMessage = deferred ? "Freightics will email the invoice when the shipment reaches its destination."
+        : delivery.success ? "We’ve emailed the PDF invoice to the client." : "The invoice remains a draft. You can check the billing details and send it from Finance.";
+      const message = [`Hi ${business.name} team,`, `${customer.fullName} has accepted quotation ${quote.reference}. Job ${trackingId} is ready for your team, and invoice ${invoiceNumber} has been created.`, invoiceMessage, "When you have a moment, open the job and fill in any shipment details that are still missing.", "Thanks,\nFreightics"].join("\n\n");
       await Promise.all(owners.map(owner => sendQuotationEmail({
         businessId: business.id, businessName: business.name, recipient: owner.email,
         subject: `Quotation accepted · ${quote.reference}`, text: message,
-        html: `<p>${message.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</p>`,
+        html: message.split("\n\n").map(paragraph => `<p>${paragraph.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>")}</p>`).join(""),
       })));
     } catch (err) {
       req.log.error({ err, invoiceId }, "Accepted quotation follow-up failed");

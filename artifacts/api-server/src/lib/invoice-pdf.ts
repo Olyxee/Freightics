@@ -21,6 +21,7 @@ export async function buildInvoicePdf(p: SendInvoiceEmailParams): Promise<Buffer
   const brand = /^#[0-9a-f]{6}$/i.test(p.primaryColor || "") ? p.primaryColor! : "#10243e";
   const ink = "#1d2733", muted = "#64748b", line = "#dbe3ec", pale = "#f8fafc";
 
+  let hasLogo = false;
   if (p.logoUrl) {
     try {
       // Use a data URL with the standalone build. Its internal Buffer shim is
@@ -40,26 +41,30 @@ export async function buildInvoicePdf(p: SendInvoiceEmailParams): Promise<Buffer
           if (downloaded.length <= 1_500_000) logo = `data:${type.split(";")[0]};base64,${downloaded.toString("base64")}`;
         }
       }
-      if (logo) doc.image(logo, 48, 46, { fit: [132, 42] });
+      if (logo) {
+        doc.image(logo, 48, 40, { fit: [120, 35] });
+        hasLogo = true;
+      }
     } catch {
       // The issuer name below remains the safe fallback.
     }
   }
 
-  doc.rect(0, 0, 595.28, 8).fill(brand);
-  doc.fillColor(ink).font("Helvetica-Bold").fontSize(18).text(p.businessName, 48, 102, { width: 300 });
+  const issuerY = hasLogo ? 83 : 48;
+  doc.rect(0, 0, doc.page.width, 4).fill(brand);
+  doc.fillColor(ink).font("Helvetica-Bold").fontSize(16).text(p.businessName, 48, issuerY, { width: 300, height: 36, ellipsis: true });
   const issuerLines = [
     p.companyRegistration ? `Reg No. ${p.companyRegistration}` : null,
     p.taxNumber ? `Tax No. ${p.taxNumber}` : null,
     p.supportEmail, p.businessPhone, p.businessAddress,
   ].filter(Boolean).join("\n");
-  doc.fillColor(muted).font("Helvetica").fontSize(8.5).text(issuerLines, 48, 127, { width: 300, height: 58, ellipsis: true, lineGap: 2 });
+  doc.fillColor(muted).font("Helvetica").fontSize(8.5).text(issuerLines, 48, issuerY + 37, { width: 300, height: 70, ellipsis: true, lineGap: 2 });
   doc.fillColor(brand).font("Helvetica-Bold").fontSize(25).text("Invoice", 365, 48, { width: 182, align: "right" });
   doc.fillColor(muted).font("Courier").fontSize(9).text(p.invoiceNumber, 365, 82, { width: 182, align: "right" });
   doc.roundedRect(414, 105, 133, 25, 12).fill("#fff7ed");
   doc.fillColor("#b45309").font("Helvetica-Bold").fontSize(8).text("PENDING PAYMENT", 422, 114, { width: 117, align: "center" });
 
-  const boxY = 198;
+  const boxY = hasLogo ? 200 : 165;
   doc.rect(48, boxY, 499, 124).lineWidth(1).strokeColor(line).stroke();
   doc.moveTo(326, boxY).lineTo(326, boxY + 124).stroke();
   doc.fillColor(muted).font("Helvetica-Bold").fontSize(7.5).text("BILLED TO", 62, boxY + 16, { characterSpacing: 0.7 });
@@ -77,8 +82,8 @@ export async function buildInvoicePdf(p: SendInvoiceEmailParams): Promise<Buffer
     doc.fillColor(ink).font(index === 0 ? "Courier" : "Helvetica-Bold").fontSize(8).text(value, 427, y + 10, { width: 106, align: "right", ellipsis: true });
   });
 
-  doc.fillColor(muted).font("Helvetica-Bold").fontSize(7.5).text("SHIPMENT REFERENCE", 48, 344, { characterSpacing: 0.7 });
-  const shipmentY = 360;
+  doc.fillColor(muted).font("Helvetica-Bold").fontSize(7.5).text("SHIPMENT REFERENCE", 48, boxY + 140, { characterSpacing: 0.7 });
+  const shipmentY = boxY + 154;
   const transport = p.transportMode ? `${p.transportMode.charAt(0)}${p.transportMode.slice(1).toLowerCase()} freight` : "-";
   const shipmentCells = [
     ["CARGO", p.description || "-", "TRANSPORT", transport],
@@ -96,8 +101,8 @@ export async function buildInvoicePdf(p: SendInvoiceEmailParams): Promise<Buffer
     });
   });
 
-  doc.fillColor(muted).font("Helvetica-Bold").fontSize(7.5).text("INVOICE ITEMS", 48, 452, { characterSpacing: 0.7 });
-  const itemsY = 468;
+  doc.fillColor(muted).font("Helvetica-Bold").fontSize(7.5).text("INVOICE ITEMS", 48, shipmentY + 84, { characterSpacing: 0.7 });
+  const itemsY = shipmentY + 98;
   doc.rect(48, itemsY, 499, 32).fill(brand);
   doc.fillColor("#ffffff").font("Helvetica-Bold").fontSize(7.5)
     .text("DESCRIPTION", 60, itemsY + 12, { width: 292 })
@@ -130,7 +135,7 @@ export async function buildInvoicePdf(p: SendInvoiceEmailParams): Promise<Buffer
   doc.fillColor(brand).font("Helvetica-Bold").fontSize(9).text("TOTAL DUE", 339, totalY + 13, { width: 85 });
   doc.fontSize(14).text(money(p.total), 424, totalY + 9, { width: 111, align: "right" });
 
-  const paymentY = Math.max(664, totalY + 38);
+  const paymentY = totalY + 40;
   doc.rect(48, paymentY, 499, 84).fill(pale).strokeColor(line).stroke();
   doc.fillColor(muted).font("Helvetica-Bold").fontSize(7.5).text("HOW TO PAY", 64, paymentY + 16, { characterSpacing: 0.7 });
   doc.fillColor(ink).font("Helvetica").fontSize(7.5).text(p.paymentDetails || "Contact the issuer for payment instructions.", 64, paymentY + 34, { width: 276, height: 44, ellipsis: true, lineGap: 1 });
@@ -140,9 +145,11 @@ export async function buildInvoicePdf(p: SendInvoiceEmailParams): Promise<Buffer
   doc.fillColor(muted).font("Helvetica-Bold").fontSize(6.5).text("TERMS", 382, paymentY + 53);
   doc.fillColor(ink).font("Helvetica").fontSize(7.5).text(p.paymentTerms || "Payment due on receipt.", 382, paymentY + 66, { width: 148, height: 15, ellipsis: true });
 
-  if (p.footerNote) doc.fillColor(muted).font("Helvetica").fontSize(7.5).text(p.footerNote, 48, 771, { width: 499, align: "center", height: 11, ellipsis: true });
-  doc.moveTo(48, 798).lineTo(547, 798).strokeColor(line).stroke();
-  doc.fillColor(muted).font("Helvetica").fontSize(7).text(`${p.businessName}  |  ${p.supportEmail}`, 48, 806, { width: 499, align: "center", lineBreak: false });
+  const footerY = paymentY + 91;
+  if (p.footerNote) doc.fillColor(muted).font("Helvetica").fontSize(7.5).text(p.footerNote, 48, footerY, { width: 499, align: "center", height: 16, ellipsis: true });
+  const dividerY = footerY + (p.footerNote ? 18 : 0);
+  doc.moveTo(48, dividerY).lineTo(547, dividerY).strokeColor(line).stroke();
+  doc.fillColor(muted).font("Helvetica").fontSize(7).text(`${p.businessName}  |  ${p.supportEmail}`, 48, dividerY + 8, { width: 499, align: "center", lineBreak: false });
   doc.end();
   return complete;
 }

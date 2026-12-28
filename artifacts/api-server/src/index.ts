@@ -1,5 +1,6 @@
 import app from "./app";
 import { logger } from "./lib/logger";
+import { sendArrivalInvoices } from "./lib/arrival-invoicing";
 
 const rawPort = process.env["PORT"];
 
@@ -22,4 +23,6 @@ app.listen(port, (err) => {
   }
 
   logger.info({ port }, "Server listening");
+  void sendArrivalInvoices();
+  setInterval(() => { void sendArrivalInvoices(); }, 30_000).unref();
 });

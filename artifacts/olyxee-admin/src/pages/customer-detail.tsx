@@ -1,3 +1,5 @@
+import { DeleteClientDialog } from "@/components/delete-client-dialog";
+import { useAuth } from "@/contexts/auth-context";
 import { UserRound as CustomerPersonIcon } from "lucide-react";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { useState } from "react";
@@ -15,7 +17,7 @@ import { ArrowLeft, ArrowRight, Edit, Package, Mail, Phone, Building, MapPin, Re
 import { EmptyState } from "@/components/page-loader";
 import { toast } from "sonner";
 import { format, isValid } from "date-fns";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/api";
 
 function displayDate(value: string | Date | null | undefined, fallback = "-") {
@@ -26,7 +28,9 @@ function displayDate(value: string | Date | null | undefined, fallback = "-") {
 
 export default function CustomerDetailPage() {
   const [, navigate] = useLocation();
-  const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const canDelete = user?.role === "owner" || user?.role === "admin";
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const { id } = useParams<{ id: string }>();
   const { data: customer, isLoading, refetch } = useCustomer(id ?? "");
   const { data: orders, isLoading: ordersLoading } = useCustomerOrders(id ?? "");
@@ -34,7 +38,7 @@ export default function CustomerDetailPage() {
   const [editOpen, setEditOpen] = useState(false);
   const [form, setForm] = useState({ full_name: "", email: "", phone: "", company_name: "", address: "" });
   const invoices = useQuery({ queryKey: ["customer-invoices", id], queryFn: () => apiFetch<{data:any[]}>("/api/invoices", { query: { customerId: id } }), enabled: !!id });
-  const deleteMutation = useMutation({ mutationFn: () => apiFetch(`/api/customers/${id}`, { method: "DELETE" }), onSuccess: async () => { await queryClient.invalidateQueries({ queryKey: ["customers"] }); toast.success("Customer deleted"); navigate("/customers"); }, onError: (error: Error) => toast.error(error.message) });
+
 
   const openEdit = () => {
     if (customer) {
@@ -149,7 +153,7 @@ export default function CustomerDetailPage() {
               </div>
             </form>
           </SheetContent>
-        </Sheet><Button variant="ghost" className="rounded-xl bg-black/20 text-white hover:bg-destructive/80 hover:text-white" disabled={deleteMutation.isPending} onClick={() => { if (window.confirm(`Delete ${customer.full_name}? This is permanent and requires their orders to be deleted first.`)) deleteMutation.mutate(); }}><Trash2 className="mr-1.5 h-4 w-4" />Delete</Button></div>
+        </Sheet>{canDelete && <><Button variant="ghost" className="rounded-xl bg-black/20 text-white hover:bg-destructive/80 hover:text-white" onClick={() => setDeleteOpen(true)}><Trash2 className="mr-1.5 h-4 w-4" />Delete</Button><DeleteClientDialog id={customer.id} name={customer.full_name} open={deleteOpen} onClose={() => setDeleteOpen(false)} onDeleted={() => navigate("/customers")} /></>}</div>
       </div>
 
       {/* Info cards */}

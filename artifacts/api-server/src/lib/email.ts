@@ -26,6 +26,7 @@ type SendEmailRequest = EmailContext & {
   text: string;
   html: string;
   attachments?: { filename: string; content: Buffer }[];
+  idempotencyKey?: string;
 };
 type EmailResult = { success: boolean; messageId?: string; error?: string; configurationMissing?: boolean };
 
@@ -65,14 +66,17 @@ async function sendEmail(request: SendEmailRequest): Promise<EmailResult> {
     return { success: false, error: "Email sender not configured", configurationMissing: true };
   }
   try {
-    const result = await resend.emails.send({
+    const payload = {
       ...sender,
       to: [recipient],
       subject: request.subject,
       text: request.text,
       html: request.html,
       ...(request.attachments ? { attachments: request.attachments } : {}),
-    });
+    };
+    const result = request.idempotencyKey
+      ? await resend.emails.send(payload, { idempotencyKey: request.idempotencyKey })
+      : await resend.emails.send(payload);
     if (result.error) {
       const error = result.error as { statusCode?: number; name?: string; message?: string };
       logger.error({
@@ -426,6 +430,7 @@ export interface SendInvoiceEmailParams {
   paymentTerms?: string | null; footerNote?: string | null; primaryColor?: string | null;
   orderReference?: string | null; jobNumber?: string | null; trackingId?: string | null; externalTrackingNumber?: string | null;
   origin?: string | null; destination?: string | null; transportMode?: string | null; weight?: string | null;
+  idempotencyKey?: string;
 }
 
 export async function sendInvoiceEmail(p: SendInvoiceEmailParams): Promise<{success:boolean;messageId?:string;error?:string}> {
@@ -435,19 +440,16 @@ export async function sendInvoiceEmail(p: SendInvoiceEmailParams): Promise<{succ
   // PDF attachment still receives p.logoUrl unchanged.
   const emailLogo=/^https?:\/\//i.test(p.logoUrl||"")?p.logoUrl||"":"";
   const logo=emailLogo?`<img src="${escapeHtml(emailLogo)}" alt="${escapeHtml(p.businessName)}" style="display:block;max-width:150px;max-height:52px;object-fit:contain">`:`<strong style="font-size:19px;color:#1a1a1a">${escapeHtml(p.businessName)}</strong>`;
-  const emailHtml=`<!doctype html><html><body style="margin:0;background:#ffffff;padding:40px 24px;font-family:Arial,Helvetica,sans-serif;color:#1f2937;line-height:1.65">
-<div style="display:none;max-height:0;overflow:hidden;opacity:0">Your PDF invoice is attached.</div>
-<div style="max-width:620px;margin:0 auto">
-  <div style="margin-bottom:38px">${logo}</div>
-  <p style="margin:0 0 22px;font-size:16px">Hi ${escapeHtml(p.customerName)},</p>
-  <p style="margin:0 0 18px;font-size:16px">Thank you for choosing ${escapeHtml(p.businessName)}.</p>
-  <p style="margin:0 0 18px;font-size:16px">Please find your invoice attached to this email as a PDF. All invoice, shipment and payment information is included in the attached document.</p>
-  <p style="margin:0 0 30px;font-size:16px">Once payment has been confirmed, we’ll continue with the next stage of your shipment and keep you updated.</p>
-  <p style="margin:0 0 38px;font-size:16px">If you have any questions, simply reply to this email and our team will assist you.</p>
-  <p style="margin:0;font-size:15px">Kind regards,<br><strong>${escapeHtml(p.businessName)}</strong>${p.businessPhone?`<br><span style="color:#6b7280">${escapeHtml(p.businessPhone)}</span>`:""}</p>
-</div>
-</body></html>`;
-  const text=`Hi ${p.customerName},\n\nThank you for choosing ${p.businessName}.\n\nPlease find your invoice attached to this email as a PDF. All invoice, shipment and payment information is included in the attached document.\n\nOnce payment has been confirmed, we’ll continue with the next stage of your shipment and keep you updated.\n\nIf you have any questions, simply reply to this email and our team will assist you.\n\nKind regards,\n${p.businessName}`;
+  const firstName = p.customerName?.trim().split(/\s+/)[0] || "there";
+  const amount = new Intl.NumberFormat("en-ZA", { style: "currency", currency: p.currency }).format(p.total);
+  const due = p.dueDate.toLocaleDateString("en-ZA", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  const summary = `I’ve attached invoice ${p.invoiceNumber} as a PDF. The total is ${amount}, due on ${due}.`;
+  const reply = "If you have a question about a charge or need help with the payment details, just reply and we’ll help.";
+  const emailHtml = `<!doctype html><html><body style="margin:0;background:#fff;padding:24px 16px;font:15px/1.6 Arial,sans-serif;color:#1f2937">
+<div style="max-width:520px;margin:0 auto"><div style="margin-bottom:18px">${logo}</div>
+<p>Hi ${escapeHtml(firstName)},</p><p>${escapeHtml(summary)}</p><p>${escapeHtml(reply)}</p>
+<p>Thanks,<br>The ${escapeHtml(p.businessName)} team</p></div></body></html>`;
+  const text = [`Hi ${firstName},`, summary, reply, `Thanks,\nThe ${p.businessName} team`].join("\n\n");
   try{
     const { buildInvoicePdf } = await import("./invoice-pdf");
     const pdf = await buildInvoicePdf(p);
@@ -458,6 +460,7 @@ export async function sendInvoiceEmail(p: SendInvoiceEmailParams): Promise<{succ
       // uses the workspace's current business name.
       subject:`Your invoice from ${senderName(p.businessName)}`,
       html:emailHtml,text,attachments:[{filename:`${p.invoiceNumber}.pdf`,content:pdf}],
+      idempotencyKey:p.idempotencyKey,
     });
   }catch(err){
     const error=err as {name?:string;message?:string};

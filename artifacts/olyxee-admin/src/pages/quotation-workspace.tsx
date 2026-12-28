@@ -22,14 +22,14 @@ export default function QuotationWorkspace({ initial, close, startEditing = fals
   const [sent, setSent] = useState(false);
   const [charges, setCharges] = useState([{description:"Freight",quantity:1,rate:0},{description:"Origin handling",quantity:1,rate:0},{description:"Destination handling",quantity:1,rate:0}]);
   const [preparing, setPreparing] = useState(startEditing || Boolean(initial.quoteId));
-  const [record, setRecord] = useState<{id:string;version:string;requestId:string;customerId:string}|null>(null);
+  const [record, setRecord] = useState<{id:string;version:string;requestId:string;customerId:string;status:string}|null>(null);
   const [loading, setLoading] = useState(!!initial.quoteId);
   const [saving, setSaving] = useState(false);
+  const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
-  useEffect(()=>{if(!initial.quoteId)return;let cancelled=false;apiFetch<any>(`/api/quotes/${initial.quoteId}`).then(q=>{if(cancelled)return;setRecord(q);setSaved(true);setSent(q.status === 'sent');setCharges(q.items.map((item:any)=>({description:item.description,quantity:Number(item.quantity),rate:Number(item.unitPrice)})));setFields(previous=>({...previous,...q.shipmentDetails,terms:q.terms || "",validUntil:q.validUntil?.slice(0,10) || ""}));}).catch(e=>{if(!cancelled)setError(e.message)}).finally(()=>{if(!cancelled)setLoading(false)});return()=>{cancelled=true}},[initial.quoteId]);
-  const save = async()=>{
-    setSaving(true);setError("");setSaved(false);
-    try {
+  useEffect(()=>{if(!initial.quoteId)return;let cancelled=false;apiFetch<any>(`/api/quotes/${initial.quoteId}`).then(q=>{if(cancelled)return;setRecord(q);setSaved(true);setSent(q.status === "sent");if (!["draft", "changes_requested"].includes(q.status)) setPreview(true);setCharges(q.items.map((item:any)=>({description:item.description,quantity:Number(item.quantity),rate:Number(item.unitPrice)})));setFields(previous=>({...previous,...q.shipmentDetails,terms:q.terms || "",validUntil:q.validUntil?.slice(0,10) || ""}));}).catch(e=>{if(!cancelled)setError(e.message)}).finally(()=>{if(!cancelled)setLoading(false)});return()=>{cancelled=true}},[initial.quoteId]);
+  const canEdit = !sent && (!record || ["draft", "changes_requested"].includes(record.status));
+  const persist = async () => {
       if(initial.quoteId && !record) throw new Error("Reload the saved quotation before editing.");
       if(!charges.length || charges.some(line=>!line.description.trim() || line.quantity<=0 || !Number.isFinite(line.rate))) throw new Error("Add valid charges with a description and positive quantity.");
       let requestId=record?.requestId || (initial.requestId ? String(initial.requestId) : undefined);
@@ -52,8 +52,29 @@ export default function QuotationWorkspace({ initial, close, startEditing = fals
       void queryClient.invalidateQueries({ queryKey: ["quotes"] });
       void queryClient.invalidateQueries({ queryKey: ["quote-requests"] });
       setSaved(true);
-    }catch(e){setError(e instanceof Error?e.message:"Could not save quotation")}finally{setSaving(false)}
+      return persisted;
   };
+
+  async function submitQuotation(send: boolean) {
+    if (saving || !canEdit) return;
+    setSaving(true);
+    setSending(send);
+    setError("");
+    try {
+      const persisted = saved && record ? record : await persist();
+      if (send) {
+        await apiFetch(`/api/quotes/${persisted.id}/send`, { method: "POST" });
+        setSent(true);
+        setPreview(true);
+        void queryClient.invalidateQueries({ queryKey: ["quotes"] });
+      }
+    } catch (error) {
+      setError(error instanceof Error ? error.message : send ? "Could not send quotation" : "Could not save quotation");
+    } finally {
+      setSaving(false);
+      setSending(false);
+    }
+  }
   if(loading)return <div role="status" aria-label="Loading saved quotation" className="grid min-h-64 place-items-center"><LoaderCircle aria-hidden="true" className="size-7 text-muted-foreground motion-safe:animate-spin" /></div>;
   if (initial.quoteId && !record) return (
     <section className="space-y-3 p-6">
@@ -81,7 +102,7 @@ export default function QuotationWorkspace({ initial, close, startEditing = fals
   const money = (amount: number) => amount.toLocaleString("en-ZA", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const options: Record<string, string[]> = { transportMode: ["AIR", "SEA", "ROAD"], incoterm: ["EXW", "FCA", "CPT", "CIP", "DAP", "DPU", "DDP", "FAS", "FOB", "CFR", "CIF"] };
   return <section className="mx-auto max-w-4xl space-y-4">
-    <div className="flex items-center justify-between gap-3"><Button variant="ghost" onClick={() => { if (initial.quoteId || !initial.requestId || record) { close(); return; } setPreparing(false); setPreview(false); }} className="gap-1"><ChevronLeft className="h-4 w-4" />{initial.quoteId || !initial.requestId || record ? "Quotations" : "RFQ"}</Button><span className="rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">{preview ? "Preview" : "Draft"}</span></div>
+    <div className="flex items-center justify-between gap-3"><Button variant="ghost" disabled={saving} onClick={() => { if (initial.quoteId || !initial.requestId || record) { close(); return; } setPreparing(false); setPreview(false); }} className="gap-1"><ChevronLeft className="h-4 w-4" />{initial.quoteId || !initial.requestId || record ? "Quotations" : "RFQ"}</Button><span className="rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">{sent ? "Sent" : !canEdit ? record?.status.replaceAll("_", " ") : preview ? "Preview" : "Draft"}</span></div>
     {missing.length > 0 && !preview && <details className="rounded-xl bg-muted/50 px-4 py-3 text-sm"><summary className="cursor-pointer text-muted-foreground">{missing.length} details to complete</summary><p className="pt-2 text-xs leading-relaxed text-muted-foreground">{missing.map(k=>labels[k]).join(", ")}</p></details>}
     <article className="mx-auto max-w-4xl rounded-sm border border-border/60 bg-card p-4 shadow-md sm:p-9">
       <header className="mb-8 flex flex-wrap items-start justify-between gap-5 pb-2"><address className="min-w-0 space-y-2 not-italic">
@@ -100,22 +121,20 @@ export default function QuotationWorkspace({ initial, close, startEditing = fals
       <label className="block text-sm font-semibold">Terms, exclusions & payment conditions{preview ? <p className="mt-2 whitespace-pre-wrap font-normal">{fields.terms || "Not provided"}</p> : <textarea rows={4} value={fields.terms || ""} onChange={e=>{setFields({...fields,terms:e.target.value});setSaved(false)}} placeholder="State rate validity, included services, exclusions and payment terms." className="mt-2 w-full border-b border-border bg-transparent py-2 text-sm font-normal outline-none focus:ring-2 focus:ring-zinc-300" />}</label>
     </article>
 
-    <div className="sticky bottom-3 flex flex-wrap items-center justify-end gap-2 rounded-2xl bg-background/95 p-3 shadow-sm backdrop-blur"><Button variant="outline" disabled={saving || loading} onClick={save}>{saving ? "Saving…" : "Save draft"}</Button><Button onClick={()=>setPreview(!preview)}>{preview ? "Edit quotation" : "Review & send"}</Button>{preview && <Button disabled={!record || !saved || saving || sent} onClick={async () => {
-      if (!record) return;
-      setSaving(true);
-      setError("");
-      try {
-        await apiFetch(`/api/quotes/${record.id}/send`, { method: "POST" });
-        void queryClient.invalidateQueries({ queryKey: ["quotes"] });
-        setSent(true);
-      } catch (e) {
-        setError(e instanceof Error ? e.message : "Could not send quotation");
-      } finally {
-        setSaving(false);
-      }
-    }}>{sent ? "Sent" : "Send quotation"}</Button>}</div>
-    {preview && !saved && <p className="text-sm text-muted-foreground">Save the draft before sending it to the client’s registered email address.</p>}
-    {saved && <p role="status" className="text-sm">Quotation saved to your workspace.</p>}
+    <div className="sticky bottom-3 flex flex-wrap items-center justify-end gap-2 rounded-xl bg-background/95 p-3 shadow-sm backdrop-blur">
+      {!canEdit ? (
+        <Button onClick={close}>Back to quotations</Button>
+      ) : <>
+        <Button variant="ghost" disabled={saving} onClick={preview ? () => setPreview(false) : close}>{preview ? "Back to editing" : "Close"}</Button>
+        <Button variant="outline" disabled={saving} onClick={() => void submitQuotation(false)}>{saving && !sending ? "Saving…" : "Save draft"}</Button>
+        <Button className="bg-blue-700 text-white hover:bg-blue-800" disabled={saving} onClick={() => void submitQuotation(true)}>
+          {sending && <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" />}
+          {sending ? "Sending…" : "Send quotation"}
+        </Button>
+      </>}
+    </div>
+    {sent ? <p role="status" className="text-sm">Quotation sent to the client.</p>
+      : saved && canEdit && <p role="status" className="text-sm text-muted-foreground">Draft saved.</p>}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
   </section>;
 }
