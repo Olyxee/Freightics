@@ -1,37 +1,16 @@
-import { useEffect, useState, type ComponentType } from "react";
+import { useEffect, useState } from "react";
 import { apiFetch, ApiError } from "@/lib/api";
 import {
-  CalendarDays, Check, ChevronDown, Headphones, Mail, MapPin, PackageCheck, Phone, X, XCircle,
-  Package, ClipboardCheck, Warehouse, FileCheck, Plane, Ship, Navigation,
-  Truck, Clock, Undo2, PackageX,
+  CalendarDays, Check, ChevronDown, Headphones, Mail, MapPin, Phone, X, XCircle,
+  TriangleAlert,
 } from "lucide-react";
-import { shipmentExceptionLabel } from "@workspace/order-statuses";
+import { milestoneIcon } from "@/lib/milestone-icon";
+import { normalizeLogisticsStatus, shipmentExceptionLabel } from "@workspace/order-statuses";
 
 // Newsreader is the serif the app actually loads (see index.html). Lora was
 // referenced before but never loaded, so headings silently fell back to Georgia.
 const serif = { fontFamily: '"Newsreader", ui-serif, Georgia, serif', fontWeight: 500 };
 const mono = { fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace' };
-
-// Pick a meaningful icon for a shipment stage. Matches on the public status
-// code first, then falls back to keywords in the human label, so it stays
-// sensible for both air and sea flows without knowing every status up front.
-function iconForStep(status: string, label: string): ComponentType<{ className?: string }> {
-  const t = `${status || ""} ${label || ""}`.toLowerCase();
-  const has = (...k: string[]) => k.some((x) => t.includes(x));
-  if (has("delivered")) return PackageCheck;
-  if (has("out_for_delivery", "out for delivery")) return Truck;
-  if (has("customs", "cleared", "clearance")) return FileCheck;
-  if (has("vessel", "port", "ocean", "loaded", "sea")) return Ship;
-  if (has("air", "flight")) return Plane;
-  if (has("transit", "departed", "approaching")) return Navigation;
-  if (has("received", "supplier", "warehouse")) return Warehouse;
-  if (has("failed")) return PackageX;
-  if (has("returned")) return Undo2;
-  if (has("cancelled", "canceled")) return XCircle;
-  if (has("delayed")) return Clock;
-  if (has("confirmed", "created", "pending", "order", "job")) return ClipboardCheck;
-  return Package;
-}
 
 interface TrackingEvent {
   at: string;
@@ -131,7 +110,8 @@ export default function TrackPage() {
   const [note, setNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [requestMessage, setRequestMessage] = useState<string | null>(null);
-  const [openEvent, setOpenEvent] = useState<number | null>(0);
+  const [openEvent, setOpenEvent] = useState<string | null>(null);
+  const [showAll, setShowAll] = useState(false);;
 
   const submitRequest = async () => {
     if (!action || (action === "reschedule" && !requestedDate)) return;
@@ -177,13 +157,23 @@ export default function TrackPage() {
     };
   }, [code]);
 
+  const journey = data?.flow?.length ? data.flow.map(step => ({
+    ...step, event: data.events.find(event => normalizeLogisticsStatus(event.status) === normalizeLogisticsStatus(step.status)),
+  })) : [...(data?.events ?? [])].reverse().map((event, index, events) => ({
+    status: event.status, label: event.label, event, state: index === events.length - 1 ? "current" as const : "completed" as const,
+  }));
+  const currentIndex = journey.findIndex(step => step.state === "current");
+  const nearby = currentIndex < 0 ? journey.slice(-3) : journey.slice(Math.max(0, currentIndex - 1), currentIndex + 2);
+  const visibleJourney = showAll ? journey : nearby;
+  const CurrentIcon = milestoneIcon(data?.currentStatus ?? "", data?.transportMode ?? null);
+
   return (
     <div
       className="min-h-screen bg-[#f5f5f7] text-neutral-900 flex flex-col items-center px-4 py-6 sm:py-12"
       style={{ fontFamily: "'Inter', sans-serif" }}
     >
       {/* Show the tenant identity once. The shipment card does not repeat it. */}
-      <div className="mb-7 flex w-full max-w-2xl items-center gap-3">
+      <div className="mb-4 flex w-full max-w-2xl items-center gap-3">
         <div className="flex items-center gap-3">
           {data?.business?.logoUrl ? <img src={data.business.logoUrl} alt="" className="h-9 w-9 rounded-xl object-contain bg-white border border-black/5" /> : <div className="h-9 w-9 rounded-xl bg-neutral-900 text-white grid place-items-center font-semibold">{data?.business?.name?.[0] || "O"}</div>}
           <div><p className="text-sm font-semibold">{data?.business?.name || "Olyxee Logistics"}</p><p className="text-xs text-neutral-500">Shipment tracking</p></div>
@@ -223,18 +213,18 @@ export default function TrackPage() {
         {!loading && data && (
           <div className="bg-white rounded-[24px] border border-black/[0.06] shadow-[0_16px_48px_rgba(0,0,0,0.07)] overflow-hidden">
             {/* Header */}
-            <div className="px-6 sm:px-9 pt-8 pb-7 border-b border-neutral-100">
-              <p style={mono} className="text-[11px] tracking-[0.22em] text-neutral-400 uppercase mb-3">
+            <div className="px-6 sm:px-9 pt-5 pb-5 border-b border-neutral-100">
+              <p style={mono} className="text-[11px] tracking-[0.22em] text-neutral-400 uppercase mb-1">
                 Tracking ID
               </p>
-              <p style={mono} className="text-lg font-medium text-neutral-900 mb-5">
+              <p style={mono} className="text-lg font-medium text-neutral-900 mb-3">
                 {data.trackingId}
               </p>
               <div className="flex items-center gap-3.5">
                 <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl text-white" style={{backgroundColor:data.business?.primaryColor || "#171717"}}>
-                  {(() => { const Icon = iconForStep(data.currentStatus, data.statusLabel); return <Icon className="h-5 w-5" />; })()}
+                  <CurrentIcon aria-hidden="true" className="size-5" />
                 </span>
-                <h1 style={serif} className="text-[28px] sm:text-[40px] leading-[1.08] tracking-[-0.01em]">
+                <h1 style={serif} className="text-2xl sm:text-3xl leading-[1.08] tracking-[-0.01em]">
                   {data.statusLabel}
                 </h1>
               </div>
@@ -266,35 +256,32 @@ export default function TrackPage() {
             {/* The complete workflow is one connected timeline. Confirmed events
                 enrich their matching stage instead of becoming a second list. */}
             <div className="px-6 sm:px-9 py-7">
-              <div className="mb-6"><p style={mono} className="text-[11px] tracking-[0.2em] text-neutral-400 uppercase">Shipment journey</p><h2 className="mt-1 text-lg font-semibold">Full timeline</h2></div>
-              {(data.flow?.length || data.events.length) ? (
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-semibold">Shipment journey</h2>
+                {journey.length > nearby.length && <button type="button" aria-expanded={showAll} onClick={() => setShowAll(value => !value)}
+                  className="inline-flex items-center gap-1 rounded px-1 py-1 text-sm text-neutral-600 hover:text-neutral-900">
+                  {showAll ? "Show fewer milestones" : "View full timeline"}<ChevronDown aria-hidden="true" className={`size-4 motion-safe:transition-transform ${showAll ? "rotate-180" : ""}`} />
+                </button>}
+              </div>
+              {visibleJourney.length ? (
                 <ol>
-                  {(data.flow?.length
-                    ? data.flow.map((step) => ({
-                        ...step,
-                        event: data.events.find((event) => event.status === step.status),
-                      }))
-                    : [...data.events].reverse().map((event, index, all) => ({
-                        status: event.status,
-                        label: event.label,
-                        state: index === all.length - 1 ? "current" as const : "completed" as const,
-                        event,
-                      }))).map((step, i, timeline) => {
+                  {visibleJourney.map((step, i, timeline) => {
                     const event = step.event;
-                    const Icon = iconForStep(step.status, step.label);
-                    const expanded = openEvent === i;
+                    const Icon = event?.exceptionType ? TriangleAlert : milestoneIcon(step.status, data.transportMode ?? null);
+                    const key = `${step.status}-${event?.at ?? ""}`;
+                    const expanded = openEvent === key;
                     const isUpcoming = step.state === "upcoming";
                     const isCurrent = step.state === "current";
                     return (
-                      <li key={`${step.status}-${i}`} className="relative flex gap-4 pb-7 last:pb-0">
-                        {i < timeline.length - 1 ? <span className={`absolute left-5 top-10 h-[calc(100%-1.5rem)] w-px ${isUpcoming ? "bg-neutral-200" : "bg-neutral-400"}`} /> : null}
+                      <li key={key} className="relative flex gap-3 pb-4 last:pb-0">
+                        {i < timeline.length - 1 ? <span className={`absolute left-[18px] top-9 h-[calc(100%-1rem)] w-px ${isUpcoming ? "bg-neutral-200" : "bg-neutral-400"}`} /> : null}
                         <span
-                          className={`relative z-10 grid h-10 w-10 shrink-0 place-items-center rounded-full border ${isUpcoming ? "border-neutral-200 bg-white text-neutral-400" : "border-transparent text-white"}`}
+                          className={`relative z-10 grid size-9 shrink-0 place-items-center rounded-xl border ${isUpcoming ? "border-neutral-200 bg-white text-neutral-400" : "border-transparent text-white"}`}
                           style={!isUpcoming ? { backgroundColor: isCurrent ? (data.business?.primaryColor || "#171717") : "#737373" } : undefined}
                         ><Icon className="h-4.5 w-4.5"/></span>
                         <div className="min-w-0 flex-1 pt-1">
-                        <button type="button" disabled={!event} aria-expanded={event ? expanded : undefined} onClick={()=>event&&setOpenEvent(expanded?null:i)} className="flex w-full items-start gap-3 text-left disabled:cursor-default">
-                        <span className="min-w-0 flex-1"><span className={`block text-sm font-semibold ${isUpcoming ? "text-neutral-400" : "text-neutral-900"}`}>{step.label}</span><span className="mt-1 block text-xs text-neutral-500">{event ? `${eventDate(event.at)} · ${eventTime(event.at)}` : isUpcoming ? "Upcoming" : "Skipped"}</span></span>
+                        <button type="button" disabled={!event} aria-expanded={event ? expanded : undefined} onClick={()=>event&&setOpenEvent(expanded ? null : key)} className="flex w-full items-start gap-3 text-left disabled:cursor-default">
+                        <span className="min-w-0 flex-1"><span className={`block text-sm font-semibold ${isUpcoming ? "text-neutral-400" : "text-neutral-900"}`}>{step.label}</span><span className="mt-1 block text-xs text-neutral-500">{event ? `${eventDate(event.at)} · ${eventTime(event.at)}` : isUpcoming ? "Upcoming" : ""}</span></span>
                           {isCurrent ? <span className="rounded-full bg-neutral-900 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-white">Current</span> : null}
                           {event ? <ChevronDown className={`mt-1 h-4 w-4 shrink-0 text-neutral-400 transition-transform ${expanded?"rotate-180":""}`}/> : null}
                         </button>
@@ -317,7 +304,7 @@ export default function TrackPage() {
                   {data.business?.phone && <a href={`tel:${data.business.phone}`} className="rounded-2xl bg-white border border-black/[0.07] px-3 py-3 text-sm font-medium hover:bg-neutral-100 flex flex-col items-center gap-2"><Phone className="h-5 w-5"/>Call</a>}
                   {data.business?.email && <a href={`mailto:${data.business.email}?subject=${encodeURIComponent(`Help with ${data.trackingId}`)}`} className="rounded-2xl bg-white border border-black/[0.07] px-3 py-3 text-sm font-medium hover:bg-neutral-100 flex flex-col items-center gap-2"><Mail className="h-5 w-5"/>Email</a>}
                 </div>
-                <p className="mt-3 text-xs text-neutral-500">Cancellation and date changes are requests. The business will confirm them with you.</p>
+                {(data.selfService.canCancel || data.selfService.canReschedule) && <p className="mt-3 text-xs text-neutral-500">The business will confirm cancellation or date change requests with you.</p>}
               </div>
             )}
 

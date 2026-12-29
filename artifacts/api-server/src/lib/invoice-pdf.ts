@@ -51,7 +51,6 @@ export async function buildInvoicePdf(p: SendInvoiceEmailParams): Promise<Buffer
   }
 
   const issuerY = hasLogo ? 83 : 48;
-  doc.rect(0, 0, doc.page.width, 4).fill(brand);
   doc.fillColor(ink).font("Helvetica-Bold").fontSize(16).text(p.businessName, 48, issuerY, { width: 300, height: 36, ellipsis: true });
   const issuerLines = [
     p.companyRegistration ? `Reg No. ${p.companyRegistration}` : null,

@@ -130,10 +130,14 @@ router.get("/quotes/requests", requireAuth, async (req, res) => {
   const businessId = (req as any).businessId as string;
   const requests = await db.select().from(quoteRequestsTable).where(eq(quoteRequestsTable.businessId, businessId)).orderBy(desc(quoteRequestsTable.createdAt));
   res.json({ data: requests.map(request => {
-    if (!request.inboundMessageId || !request.originalBody) return request;
+    if (request.source !== "website" && request.source !== "email") return request;
     const details = request.extractedData as Parameters<typeof extractEnquiryDetails>[1] | null;
-    const extracted = extractEnquiryDetails(request.originalBody, details ?? {}, request.subject);
-    return { ...request, source: request.source === "website" ? "website" : enquiryEmailSource(request.subject, request.originalBody), extractedData: { ...details, ...extracted } };
+    const body = request.originalBody ?? "";
+    const extracted = extractEnquiryDetails(body, details ?? {}, request.subject);
+    const populated = Object.fromEntries(Object.entries(extracted).filter(([, value]) => value !== undefined && value !== ""));
+    if (!extracted.name && request.inboundMessageId && body) delete details?.name;
+    if (!extracted.email && request.inboundMessageId && body) delete details?.email;
+    return { ...request, source: request.source === "website" ? "website" : enquiryEmailSource(request.subject, body), extractedData: { ...details, ...populated } };
   }) });
 });
 

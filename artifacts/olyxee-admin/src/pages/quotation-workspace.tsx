@@ -1,6 +1,6 @@
 import { FreightRoute } from "@/components/freight-route";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { LoaderCircle, Trash2 } from "lucide-react";
+import { LoaderCircle, Plus, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useState, useEffect } from "react";
 import { apiFetch } from "@/lib/api";
@@ -30,7 +30,7 @@ export default function QuotationWorkspace({ initial, close, startEditing = fals
   const [matches, setMatches] = useState<{ id: string; fullName: string; companyName?: string | null; email: string }[]>([]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
-  useEffect(()=>{if(!initial.quoteId)return;let cancelled=false;apiFetch<any>(`/api/quotes/${initial.quoteId}`).then(q=>{if(cancelled)return;setRecord(q);setSaved(true);setSent(q.status === "sent");if (!["draft", "changes_requested"].includes(q.status)) setPreview(true);setCharges(q.items.map((item:any)=>({description:item.description,quantity:Number(item.quantity),rate:Number(item.unitPrice)})));setFields(previous=>({...previous,...q.shipmentDetails,terms:q.terms || "",validUntil:q.validUntil?.slice(0,10) || ""}));}).catch(e=>{if(!cancelled)setError(e.message)}).finally(()=>{if(!cancelled)setLoading(false)});return()=>{cancelled=true}},[initial.quoteId]);
+  useEffect(()=>{if(!initial.quoteId)return;let cancelled=false;apiFetch<any>(`/api/quotes/${initial.quoteId}`).then(q=>{if(cancelled)return;setRecord(q);setSaved(true);setSent(q.status === "sent");if (!["draft", "changes_requested"].includes(q.status)) setPreview(true);setCharges(q.items.map((item:any)=>({description:item.description,quantity:Number(item.quantity),rate:Number(item.unitPrice)})));setFields(previous=>({...previous,...Object.fromEntries(Object.entries(q.shipmentDetails ?? {}).filter(([, value]) => typeof value === "string" && value.trim())),terms:q.terms || "",validUntil:q.validUntil?.slice(0,10) || ""}));}).catch(e=>{if(!cancelled)setError(e.message)}).finally(()=>{if(!cancelled)setLoading(false)});return()=>{cancelled=true}},[initial.quoteId]);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
@@ -125,6 +125,10 @@ export default function QuotationWorkspace({ initial, close, startEditing = fals
   </section>;
   const labels: Record<string,string> = { companyName: "Customer / billing party", email: "Quotation recipient email", name: "Contact name", phone: "Phone", origin: "Origin", destination: "Destination", cargoType: "Cargo description", weight: "Gross weight (kg)", dimensions: "Dimensions (cm)", transportMode: "Transport mode", incoterm: "Incoterm", cargoReadyDate: "Cargo ready date", validUntil: "Quotation valid until", currency: "Currency", freight: "Freight charge", originCharges: "Origin charges", destinationCharges: "Destination charges", terms: "Terms and exclusions" };
   const missing = ["name", "email", "origin", "destination", "cargoType", "transportMode", "terms"].filter(k => !fields[k]?.trim());
+  function updateCharge(index: number, change: Partial<(typeof charges)[number]>) {
+    setCharges(rows => rows.map((row, position) => position === index ? { ...row, ...change } : row));
+    setSaved(false);
+  }
   const total = charges.reduce((sum, line) => sum + line.quantity * line.rate, 0);
   const money = (amount: number) => amount.toLocaleString("en-ZA", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const options: Record<string, string[]> = { transportMode: ["AIR", "SEA", "ROAD"], incoterm: ["EXW", "FCA", "CPT", "CIP", "DAP", "DPU", "DDP", "FAS", "FOB", "CFR", "CIF"] };
@@ -149,7 +153,56 @@ export default function QuotationWorkspace({ initial, close, startEditing = fals
           </div>
         </address><div><h2 className="text-2xl font-semibold">Freight Quotation</h2><div className="mt-1"><FreightRoute origin={fields.origin} destination={fields.destination} mode={fields.transportMode} /></div></div></header>
       {Object.entries({"Prepared for": ["name","companyName","email","phone"], "Shipment & routing": ["origin","destination","transportMode","cargoType"], "Commercial details": (preview && fields.validUntil ? ["validUntil","incoterm"] : ["incoterm"])}).map(([heading,keys])=><section key={heading} className="mb-7"><h3 className="mb-3 text-sm font-semibold">{heading}</h3><table className="w-full table-fixed text-sm"><tbody>{keys.map(key=><tr key={key} className="border-b border-border/50"><th scope="row" className="w-2/5 py-2 pr-3 text-left text-xs font-medium text-muted-foreground"><label htmlFor={`quote-field-${key}`}>{labels[key]}</label></th><td className="py-1">{preview ? <p className="py-2">{fields[key] || "Not provided"}</p> : options[key] ? <select id={`quote-field-${key}`} className="block min-h-10 w-full bg-transparent px-2 focus-visible:outline focus-visible:outline-1" value={fields[key] || ""} onChange={e=>{setFields({...fields,[key]:e.target.value});setSaved(false)}}><option value="">Select {key === "transportMode" ? "mode" : "Incoterm"}</option>{fields[key] && !options[key].includes(fields[key]) && <option>{fields[key]}</option>}{options[key].map(option=><option key={option} value={option}>{({AIR:"Air freight",SEA:"Sea freight",ROAD:"Road freight"} as Record<string,string>)[option] || option}</option>)}</select> : <input id={`quote-field-${key}`} type={key === "validUntil" || key === "cargoReadyDate" ? "date" : "text"} className="block min-h-10 w-full bg-transparent px-2 py-1 focus-visible:outline focus-visible:outline-1" placeholder="Not supplied" value={fields[key] || ""} onChange={e=>{setFields({...fields,[key]:e.target.value});setSaved(false)}} />}</td></tr>)}</tbody></table></section>)}
-      <h3 className="mb-3 text-sm font-semibold">Freight & charges</h3><div className="overflow-x-auto"><table className="w-full min-w-[460px] border-collapse border border-border text-sm [&_td]:border [&_td]:border-border [&_th]:border [&_th]:border-border"><thead className="bg-muted text-left text-xs font-semibold text-foreground"><tr><th className="p-2">Charge description</th><th className="p-2 text-right">Quantity</th><th className="p-2 text-right">Unit rate (ZAR)</th><th className="p-2 text-right">Amount</th><th /></tr></thead><tbody>{charges.map((line,i)=><tr key={i} className="border-b border-border/50 even:bg-muted/25"><td className="p-2">{preview ? line.description : <input aria-label={`Charge ${i+1}`} className="w-full bg-transparent py-2" value={line.description} onChange={e=>{setCharges(charges.map((v,n)=>n===i?{...v,description:e.target.value}:v));setSaved(false)}} />}</td>{(["quantity","rate"] as const).map(key=><td key={key} className="p-2 text-right tabular-nums">{preview ? line[key] : <input aria-label={`${key} for ${line.description}`} type="number" min="0" step="0.01" className="w-full min-w-14 bg-transparent px-2 py-2 text-right tabular-nums focus-visible:outline focus-visible:outline-1" value={line[key]} onChange={e=>{setCharges(charges.map((v,n)=>n===i?{...v,[key]:Math.max(0,Number(e.target.value))}:v));setSaved(false)}} />}</td>)}<td className="p-2 text-right tabular-nums">{money(line.quantity * line.rate)}</td><td>{!preview && <Button aria-label={`Remove ${line.description}`} onClick={()=>{setCharges(charges.filter((_,n)=>n!==i));setSaved(false)}} className="p-2 text-muted-foreground">×</Button>}</td></tr>)}{!preview && <tr className="border-b border-border/50"><td colSpan={5} className="px-2 py-1"><Button type="button" variant="ghost" size="sm" onClick={()=>{setCharges([...charges,{description:"",quantity:1,rate:0}]);setSaved(false)}}>+ Add charge</Button></td></tr>}</tbody><tfoot className="border-t-2 border-border bg-muted"><tr><th scope="row" colSpan={3} className="px-3 py-4 text-right">Total (ZAR)</th><td className="whitespace-nowrap px-2 py-4 text-right font-bold tabular-nums">{money(total)}</td><td /></tr></tfoot></table></div>
+      <section className="mb-7" aria-labelledby="freight-charges">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <h3 id="freight-charges" className="text-sm font-semibold">Freight &amp; charges</h3>
+          <span className="text-xs text-muted-foreground">ZAR</span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[360px] border-collapse text-sm">
+            <thead className="border-y bg-muted/50 text-xs text-muted-foreground">
+              <tr>
+                <th scope="col" className="px-2 py-2 text-left font-semibold">Description</th>
+                <th scope="col" className="w-16 px-2 py-2 text-right font-semibold">Qty</th>
+                <th scope="col" className="w-24 px-2 py-2 text-right font-semibold">Unit rate</th>
+                <th scope="col" className="w-24 px-2 py-2 text-right font-semibold">Amount</th>
+                {!preview && <th scope="col" className="w-9"><span className="sr-only">Remove charge</span></th>}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border/60">
+              {charges.map((line, index) => <tr key={index} className="focus-within:bg-muted/40">
+                <td className="px-2 py-1">{preview ? line.description : <input
+                  aria-label={`Description for charge ${index + 1}`} placeholder="Charge description"
+                  className="min-h-9 w-full bg-transparent focus-visible:outline focus-visible:outline-1"
+                  value={line.description} onChange={event => updateCharge(index, { description: event.target.value })} />}</td>
+                {(["quantity", "rate"] as const).map(key => <td key={key} className="px-2 py-1 text-right tabular-nums">
+                  {preview ? key === "rate" ? money(line.rate) : line.quantity : <input
+                    aria-label={`${key === "rate" ? "Unit rate" : "Quantity"} for charge ${index + 1}`}
+                    type="number" min="0" step={key === "rate" ? "0.01" : "0.001"}
+                    className="min-h-9 w-full min-w-12 bg-transparent text-right focus-visible:outline focus-visible:outline-1"
+                    value={line[key]} onChange={event => updateCharge(index, { [key]: Math.max(0, Number(event.target.value)) })} />}
+                </td>)}
+                <td className="whitespace-nowrap px-2 py-2 text-right font-medium tabular-nums">{money(line.quantity * line.rate)}</td>
+                {!preview && <td className="text-right"><Button type="button" variant="ghost" size="icon"
+                  aria-label={`Remove charge ${index + 1}`} className="size-8 text-muted-foreground hover:text-destructive"
+                  onClick={() => { setCharges(rows => rows.filter((_, row) => row !== index)); setSaved(false); }}>
+                  <X aria-hidden="true" className="size-4" />
+                </Button></td>}
+              </tr>)}
+              {!preview && <tr><td colSpan={5} className="px-2 py-1"><Button type="button" variant="ghost" size="sm"
+                onClick={() => { setCharges(rows => [...rows, { description: "", quantity: 1, rate: 0 }]); setSaved(false); }}>
+                <Plus aria-hidden="true" className="size-4" /> Add charge
+              </Button></td></tr>}
+            </tbody>
+            <tfoot className="border-y-2 border-border bg-muted/50">
+              <tr><th scope="row" colSpan={3} className="px-2 py-3 text-right font-semibold">Quotation total</th>
+                <td className="whitespace-nowrap px-2 py-3 text-right font-bold tabular-nums">{money(total)}</td>
+                {!preview && <td />}
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </section>
       <label className="block text-sm font-semibold">Terms, exclusions & payment conditions{preview ? <p className="mt-2 whitespace-pre-wrap font-normal">{fields.terms || "Not provided"}</p> : <textarea rows={4} value={fields.terms || ""} onChange={e=>{setFields({...fields,terms:e.target.value});setSaved(false)}} placeholder="State rate validity, included services, exclusions and payment terms." className="mt-2 w-full border-b border-border bg-transparent py-2 text-sm font-normal outline-none focus:ring-2 focus:ring-zinc-300" />}</label>
     </article>
 

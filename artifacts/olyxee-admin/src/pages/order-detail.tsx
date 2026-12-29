@@ -1,3 +1,4 @@
+import { milestoneIcon } from "@/lib/milestone-icon";
 import { useEffect, useState } from "react";
 import { LayoutGroup, motion, useReducedMotion } from "framer-motion";
 import { FaFilePdf } from "react-icons/fa6";
@@ -24,10 +25,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import {
   ArrowLeft, Boxes, Check, ChevronDown, CircleCheck,
-  ArrowRight, ClipboardCheck, Clock, Container, Copy, CreditCard, Ellipsis, ExternalLink, FileText,
+  ArrowRight, Clock, Copy, CreditCard, Ellipsis, ExternalLink, FileText,
   History, LayoutDashboard, Lock, Mail, MapPin, Package, PackageX, Pencil,
-  Plane, Plus, Receipt, Route, ScanBarcode, Send, ShieldCheck, Ship, Trash2,
-  TriangleAlert, Truck, UserRound, Warehouse,
+  Plane, Plus, Receipt, Route, ScanBarcode, Send, Ship, Trash2,
+  TriangleAlert, Truck, UserRound,
 } from "lucide-react";
 import { EmptyState } from "@/components/page-loader";
 import { toast } from "sonner";
@@ -775,20 +776,6 @@ function ShipmentJourney({ mode, status, events }: { mode: string | null; status
   </JobPanel>;
 }
 
-function milestoneIcon(stage: string, mode: string | null) {
-  const status = normalizeLogisticsStatus(stage.toUpperCase());
-  if (status.includes("DELIVERED")) return CircleCheck;
-  if (status.includes("ARRIVED")) return MapPin;
-  if (status.includes("CUSTOMS")) return ShieldCheck;
-  if (status.includes("WAREHOUSE") || status === "RECEIVED_FROM_SUPPLIER") return Warehouse;
-  if (status === "LOADING") return Container;
-  if (status === "PREPARING_FOR_SHIPMENT") return Boxes;
-  if (status.includes("COLLECT")) return Truck;
-  if (status.includes("TRANSIT") || status === "DEPARTED") return mode === "SEA" ? Ship : mode === "AIR" ? Plane : Truck;
-  if (status.includes("PAYMENT") || status === "VAT_DUTY_PAID") return CreditCard;
-  if (status.includes("CONFIRMED")) return ClipboardCheck;
-  return getStatusVisual(stage).icon;
-}
 
 function ShipmentPieces({ boxes }: { boxes: { weightKg: number; lengthCm?: number; widthCm?: number; heightCm?: number }[] | null }) {
   const { businessName, logoUrl } = useTheme();

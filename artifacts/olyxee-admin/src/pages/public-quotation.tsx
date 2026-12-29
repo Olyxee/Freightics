@@ -57,10 +57,10 @@ export default function PublicQuotation() {
         </section>
       ))}
       <h2 className="mb-1 text-sm font-semibold sm:mb-3">Freight & charges</h2>
-      <div className="min-w-0"><table className="w-full table-fixed break-words border-collapse border border-border text-sm [&_td]:p-1 [&_th]:p-1 sm:[&_td]:p-2 sm:[&_th]:p-2">
-        <thead className="bg-muted text-xs"><tr><th className="w-2/5 text-left">Charge</th><th className="text-right">Qty</th><th className="text-right">Unit rate ({q.currency})</th><th className="text-right">Amount</th></tr></thead>
-        <tbody>{q.items.map((item, i) => <tr key={i} className="border-b even:bg-muted/25"><td>{item.description}</td><td className="text-right">{Number(item.quantity)}</td><td className="text-right">{amount(item.unitPrice)}</td><td className="text-right">{amount(item.amount)}</td></tr>)}</tbody>
-        <tfoot className="border-t-2 bg-muted"><tr><th colSpan={3} className="text-right">Total ({q.currency})</th><td className="text-right font-bold">{amount(q.total)}</td></tr></tfoot>
+      <div className="min-w-0"><table className="w-full table-fixed break-words border-collapse text-sm [&_td]:p-1 [&_th]:p-1 sm:[&_td]:p-2 sm:[&_th]:p-2">
+        <thead className="border-y bg-muted/50 text-xs text-muted-foreground"><tr><th className="w-2/5 text-left">Charge</th><th className="text-right">Qty</th><th className="text-right">Unit rate ({q.currency})</th><th className="text-right">Amount</th></tr></thead>
+        <tbody>{q.items.map((item, i) => <tr key={i} className="border-b border-border/60 tabular-nums"><td>{item.description}</td><td className="text-right">{Number(item.quantity)}</td><td className="text-right">{amount(item.unitPrice)}</td><td className="text-right">{amount(item.amount)}</td></tr>)}</tbody>
+        <tfoot className="border-y-2 border-border bg-muted/50"><tr><th colSpan={3} className="text-right">Quotation total ({q.currency})</th><td className="text-right font-bold">{amount(q.total)}</td></tr></tfoot>
       </table></div>
       {q.terms && <section className="mt-3 text-sm sm:mt-7"><h2 className="mb-2 font-semibold">Terms, exclusions & payment conditions</h2><p className="whitespace-pre-wrap break-words">{q.terms}</p></section>}
       </article>

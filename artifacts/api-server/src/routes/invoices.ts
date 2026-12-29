@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, ne } from "drizzle-orm";
 import { db, invoicesTable, ordersTable, customersTable, businessesTable, trackingEventsTable, auditLogsTable, jobCostsTable, emailNotificationsTable } from "@workspace/db";
 import { requireAuth, requireMinimumRole } from "../lib/auth";
 import { getPublicTrackingBase } from "../lib/public-urls";
@@ -114,6 +114,7 @@ router.post("/invoices/:invoiceId/send",requireAuth,requireMinimumRole("admin"),
   const businessId=(req as any).businessId,userId=(req as any).userId,id=String(req.params.invoiceId);
   const invoice=await db.query.invoicesTable.findFirst({where:and(eq(invoicesTable.id,id),eq(invoicesTable.businessId,businessId))});
   if(!invoice){res.status(404).json({error:"Invoice not found"});return;}
+  if (invoice.status === "cancelled") { res.status(409).json({ error: "Cancelled invoices cannot be sent." }); return; }
   // This endpoint doubles as both the first send and an explicit resend (no
   // separate resend route exists). sentAt is only ever set by this handler,
   // so its presence BEFORE this call means the invoice was already sent at
@@ -131,7 +132,7 @@ router.post("/invoices/:invoiceId/send",requireAuth,requireMinimumRole("admin"),
   // SaaS branding is always resolved from the authenticated workspace. Prefer
   // its current Branding logo; invoiceLogoUrl remains a legacy fallback for
   // businesses that uploaded a logo before the shared branding profile existed.
-  const sent=await sendInvoiceEmail({businessId,senderBusinessName:business.name,customerEmail:customer.email,customerName:customer.fullName,customerAddress:customer.address,customerPhone:customer.phone,invoiceNumber:invoice.invoiceNumber,createdAt:invoice.createdAt,dueDate:invoice.dueDate??invoice.createdAt,description:order.cargoType||order.description||"Cross-border logistics service",serviceDetails:order.serviceRequired||"",quantity:1,subtotal:Number(invoice.subtotal),additionalCharges:Number(invoice.additionalCharges),total:Number(invoice.total),currency:invoice.currency,businessName:business.invoiceLegalName||business.name,supportEmail:business.invoiceEmail||business.supportEmail,businessPhone:business.invoicePhone||business.phone,businessAddress:business.invoiceAddress||business.location,logoUrl:business.businessLogoUrl||business.invoiceLogoUrl,companyRegistration:business.invoiceRegistrationNumber||undefined,taxNumber:business.invoiceTaxNumber,paymentDetails:business.invoicePaymentDetails,paymentTerms:business.invoicePaymentTerms,footerNote:business.invoiceFooterNote,primaryColor:business.primaryBrandColour,orderReference:order.orderReference,jobNumber:order.jobNumber,trackingId:order.trackingId,externalTrackingNumber:order.supplierTrackingNumber,origin:order.origin,destination:order.destination,transportMode:order.transportMode,weight:order.weight});
+  const sent=await sendInvoiceEmail({idempotencyKey: isResend ? undefined : `manual-invoice/${id}/${invoice.updatedAt.getTime()}`,businessId,senderBusinessName:business.name,customerEmail:customer.email,customerName:customer.fullName,customerAddress:customer.address,customerPhone:customer.phone,invoiceNumber:invoice.invoiceNumber,createdAt:invoice.createdAt,dueDate:invoice.dueDate??invoice.createdAt,description:order.cargoType||order.description||"Cross-border logistics service",serviceDetails:order.serviceRequired||"",quantity:1,subtotal:Number(invoice.subtotal),additionalCharges:Number(invoice.additionalCharges),total:Number(invoice.total),currency:invoice.currency,businessName:business.invoiceLegalName||business.name,supportEmail:business.invoiceEmail||business.supportEmail,businessPhone:business.invoicePhone||business.phone,businessAddress:business.invoiceAddress||business.location,logoUrl:business.businessLogoUrl||business.invoiceLogoUrl,companyRegistration:business.invoiceRegistrationNumber||undefined,taxNumber:business.invoiceTaxNumber,paymentDetails:business.invoicePaymentDetails,paymentTerms:business.invoicePaymentTerms,footerNote:business.invoiceFooterNote,primaryColor:business.primaryBrandColour,orderReference:order.orderReference,jobNumber:order.jobNumber,trackingId:order.trackingId,externalTrackingNumber:order.supplierTrackingNumber,origin:order.origin,destination:order.destination,transportMode:order.transportMode,weight:order.weight});
   // Attempt SMS independently: a Resend rejection must not prevent the
   // customer receiving the invoice details by SMS.
   let smsStatus:"sent"|"failed"|"skipped"|"limit_reached"="skipped";
@@ -141,70 +142,36 @@ router.post("/invoices/:invoiceId/send",requireAuth,requireMinimumRole("admin"),
   }catch(err){req.log.error({err,invoiceId:id},"Invoice SMS send failed (non-fatal)");}
   const emailOk = sent.success;
   if (!emailOk) {
-    req.log.error(
-      { invoiceId: id, businessId, customerId: customer.id, reason: sent.error || "unknown", smsStatus },
-      "Invoice email delivery failed (non-fatal, invoice still moves to awaiting payment)",
-    );
+    req.log.warn({ invoiceId: id, businessId, reason: sent.error, smsStatus }, "Invoice email was not sent");
+    res.status(502).json({ error: sent.error === "Email provider not configured" || sent.error === "Email sender not configured"
+      ? "Outbound email is not configured. The invoice can be retried once email is set up."
+      : "The invoice email could not be sent. Verify the client’s email address and try again.", smsStatus });
+    return;
   }
-      const now = new Date();
-
-  const [updated] = await db
-    .update(invoicesTable)
-    .set({ status: "sent", ...(emailOk ? { sentAt: now } : {}), updatedAt: now })
-    .where(
-      and(
-        eq(invoicesTable.id, id),
-        eq(invoicesTable.businessId, businessId)
-      )
-    )
-    .returning();
-
-  await db.insert(emailNotificationsTable).values({
-    id: generateId(),
-    orderId: invoice.orderId,
-    customerEmail: customer.email,
-    subject: `Invoice ${invoice.invoiceNumber}`,
-    body: emailOk
-      ? "Invoice email sent to customer."
-      : "Invoice email could not be sent.",
-    status: emailOk ? "sent" : "failed",
-    providerMessageId: sent.messageId ?? null,
-  });
-
-  // Invoice issued -> billing_status AWAITING_PAYMENT (shipment status untouched).
-  await db
-    .update(ordersTable)
-    .set({ billingStatus: "AWAITING_PAYMENT", updatedAt: now })
-    .where(
-      and(
-        eq(ordersTable.id, order.id),
-        eq(ordersTable.businessId, businessId)
-      )
-    );
-
-  await db.insert(auditLogsTable).values({
-    id: generateId(),
-    businessId,
-    userId,
-    action: "SEND_INVOICE",
-    entityType: "invoice",
-    entityId: id,
-    metadata: {
-      orderId: invoice.orderId,
-      messageId: sent.messageId,
-      customerEmail: customer.email,
-      smsStatus,
-      emailStatus: emailOk ? "sent" : "failed",
-      ...(emailOk ? {} : { emailError: sent.error || "unknown" }),
-    },
-  });
-
-  res.json({
-    ...serialize(updated),
-    smsStatus,
-    emailStatus: emailOk ? "sent" : "failed",
-    ...(emailOk ? {} : { emailError: sent.error || "Invoice email failed" }),
-  });
+  const now = new Date();
+  try {
+    await db.transaction(async tx => {
+      await tx.update(invoicesTable).set({
+        ...(invoice.status === "draft" ? { status: "sent" } : {}), sentAt: now, updatedAt: now,
+      }).where(and(eq(invoicesTable.id, id), eq(invoicesTable.businessId, businessId)));
+      await tx.update(ordersTable).set({ billingStatus: "AWAITING_PAYMENT", updatedAt: now })
+        .where(and(eq(ordersTable.id, order.id), eq(ordersTable.businessId, businessId), ne(ordersTable.billingStatus, "PAID")));
+      await tx.insert(emailNotificationsTable).values({
+        id: generateId(), orderId: invoice.orderId, customerEmail: customer.email,
+        subject: `Invoice ${invoice.invoiceNumber}`, body: "Invoice email sent to customer.",
+        status: "sent", providerMessageId: sent.messageId ?? null,
+      });
+      await tx.insert(auditLogsTable).values({
+        id: generateId(), businessId, userId, action: "SEND_INVOICE", entityType: "invoice", entityId: id,
+        metadata: { orderId: invoice.orderId, messageId: sent.messageId, smsStatus, emailStatus: "sent" },
+      });
+    });
+  } catch (err) {
+    req.log.error({ err, invoiceId: id, messageId: sent.messageId }, "Invoice email accepted but delivery record could not be saved");
+    res.json({ ...serialize(invoice), smsStatus, emailStatus: "sent", recordingWarning: "The email provider accepted the invoice, but Freightics could not save the delivery record. Check the provider before resending." });
+    return;
+  }
+  res.json({ ...serialize(invoice), ...(invoice.status === "draft" ? { status: "sent" } : {}), sentAt: now.toISOString(), smsStatus, emailStatus: "sent" });
 });
 router.post("/invoices/:invoiceId/pay",requireAuth,requireMinimumRole("admin"),async(req,res)=>updateStatus(req,res,"paid"));
 async function updateStatus(req:any,res:any,status:"sent"|"paid"){

@@ -185,12 +185,13 @@ export default function QuotesPage() {
   if (quotes.isLoading || requests.isLoading || (selected && customers.isLoading)) {
     return <div role="status" aria-label="Loading quotations" className="grid min-h-64 place-items-center"><LoaderCircle aria-hidden="true" className="size-7 text-muted-foreground motion-safe:animate-spin" /></div>;
   }
-  if (selected) return <QuotationWorkspace key={selected.id} startEditing={startEditing} initial={{...incoming, quoteId:selected.id, customerId:selected.customerId, subject: request ? request.subject : undefined, companyName: incoming.companyName || name(selected.customerId), currency: selected.currency}} close={() => { if (directQuote) navigate("/quotes", { replace: true }); setSelected(null); setStartEditing(false); quotes.refetch(); requests.refetch(); }} />;
+  if (selected) return <QuotationWorkspace key={selected.id} startEditing={startEditing} initial={{...incoming, quoteId:selected.id, customerId:selected.customerId, subject: request ? request.subject : undefined, companyName: incoming.companyName || incoming.name || (selected.customerId ? name(selected.customerId) : ""), currency: selected.currency}} close={() => { if (directQuote) navigate("/quotes", { replace: true }); setSelected(null); setStartEditing(false); quotes.refetch(); requests.refetch(); }} />;
   if (activeRfq && (!linkedCustomerId || linkedCustomer.data)) {
     const client = linkedCustomer.data;
     return <QuotationWorkspace key={activeRfq.id} startEditing initial={{
-      name: client?.fullName, companyName: client?.companyName, email: client?.email, phone: client?.phone, address: client?.address,
-      ...activeRfq.extractedData, requestId: activeRfq.id, customerId: linkedCustomerId,
+      name: client?.fullName, email: client?.email, phone: client?.phone, address: client?.address,
+      ...activeRfq.extractedData,
+      companyName: activeRfq.extractedData?.companyName || client?.companyName || activeRfq.extractedData?.name || client?.fullName, requestId: activeRfq.id, customerId: linkedCustomerId,
     }} close={() => { setActiveRfq(null); void quotes.refetch(); void requests.refetch(); }} />;
   }
   if (activeRfq) return <div className="space-y-4">

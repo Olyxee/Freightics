@@ -133,8 +133,8 @@ function ActivityGraph({ title, href, series, metric, total, paid, format = (val
               <YAxis allowDecimals={false} width={40} tickFormatter={value => Math.abs(value) >= 1000 ? `${Math.round(value / 1000)}k` : String(value)} tickLine={false} tick={{ fontSize: 10 }} />
               <Tooltip formatter={value => format(Number(value))} />
               <Legend wrapperStyle={{ fontSize: 11 }} />
-              <Line dataKey="previous" name="Last month" stroke="#828e9c" strokeWidth={1.75} strokeDasharray="4 3" dot={false} />
-              <Line dataKey="current" name="This month" stroke="#8055c5" strokeWidth={2} dot={now.getUTCDate() === 1 ? { r: 3 } : false} />
+              <Line dataKey="previous" name="Last month" stroke="#828e9c" strokeWidth={1.75} strokeDasharray="4 3" dot={isRevenue ? { r: 2 } : false} />
+              <Line dataKey="current" name="This month" stroke="#8055c5" strokeWidth={2} dot={isRevenue ? { r: 2 } : now.getUTCDate() === 1 ? { r: 3 } : false} />
             </LineChart>
           </ResponsiveContainer>
         </div> : <p className="py-6 text-xs text-muted-foreground">Activity history unavailable.</p>}
@@ -152,16 +152,15 @@ function QuotationsChart({ businessId }: { businessId?: string | null }) {
 
   const sources = [
     { key: "website", label: "Website", color: "#6366f1" },
-    { key: "email", label: "Email", color: "#a855b9" },
     { key: "manual", label: "Manual", color: "#0d9488" },
   ] as const;
-  const days = new Map<string, { day: string; website: number; email: number; manual: number }>();
+  const days = new Map<string, { day: string; website: number; manual: number }>();
   const today = new Date();
   for (let offset = 29; offset >= 0; offset--) {
     const date = new Date(today);
     date.setUTCDate(date.getUTCDate() - offset);
     const day = date.toISOString().slice(0, 10);
-    days.set(day, { day, website: 0, email: 0, manual: 0 });
+    days.set(day, { day, website: 0, manual: 0 });
   }
   for (const request of requests.data?.data ?? []) {
     const entry = days.get(request.createdAt?.slice(0, 10));
@@ -191,10 +190,10 @@ function QuotationsChart({ businessId }: { businessId?: string | null }) {
           <>
             <div className="mb-2 flex flex-wrap items-baseline gap-x-2">
               <p className="text-2xl font-semibold tabular-nums">{total}</p>
-              <p className="text-xs text-muted-foreground">enquiries in the last 30 days</p>
+              <p className="text-xs text-muted-foreground">website and manual enquiries in the last 30 days</p>
             </div>
             {total > 0 ? (
-              <div className="h-32 rounded-md bg-muted/35 pt-2" role="img" aria-label="Stacked area graph of daily enquiries by source">
+              <div className="h-32 rounded-md bg-muted/35 pt-2" role="img" aria-label="Stacked area graph of daily website and manual enquiries by source">
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart data={series} margin={{ left: 0, right: 10 }}>
                     <CartesianGrid vertical={false} opacity={0.18} />
@@ -209,7 +208,7 @@ function QuotationsChart({ businessId }: { businessId?: string | null }) {
                 </ResponsiveContainer>
               </div>
             ) : <p className="rounded-md bg-muted/35 px-3 py-5 text-xs text-muted-foreground">No enquiry activity in this period.</p>}
-            <dl className="mt-3 grid grid-cols-3 gap-2">
+            <dl className="mt-3 grid grid-cols-2 gap-2">
               {counts.map(source => <div key={source.key} className="min-w-0 border-t-2 pt-1.5" style={{ borderColor: source.color }}>
                 <dt className="text-xs text-muted-foreground">{source.label}</dt>
                 <dd className="text-sm font-semibold tabular-nums">{source.total}</dd>
@@ -311,8 +310,8 @@ export default function DashboardPage() {
                       <YAxis width={38} axisLine={false} tickLine={false} tick={{ fontSize: 10 }} tickFormatter={value => Math.abs(value) >= 1000 ? `${Math.round(value / 1000)}k` : String(value)} />
                       <Tooltip formatter={(value, name) => [money(Number(value)), String(name)]} />
                       <Legend wrapperStyle={{ fontSize: 11 }} />
-                      <Line dataKey="previousProfit" name="Last month" stroke="#9ca8b6" strokeWidth={1.75} />
-                      <Line dataKey="currentProfit" name="This month" stroke="#8055c5" strokeWidth={2} />
+                      <Line dataKey="previousProfit" name="Last month" stroke="#828e9c" strokeWidth={1.5} strokeDasharray="4 3" dot={{ r: 3 }} />
+                      <Line dataKey="currentProfit" name="This month" stroke="#8055c5" strokeWidth={1.75} dot={{ r: 3 }} />
                     </LineChart>
                   </ResponsiveContainer>
                 </div>

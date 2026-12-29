@@ -30,7 +30,6 @@ export function InvoiceDocument({ invoice }: { invoice: any }) {
       }`}</style>
 
       <article className="invoice-document relative mx-auto flex min-h-[1120px] w-full max-w-[794px] flex-col overflow-hidden bg-white px-[64px] pb-[48px] pt-[60px] text-[13.5px] leading-[1.5] text-[#1d2733] shadow-xl print:min-h-0 print:max-w-none print:px-[18mm] print:py-[16mm] print:shadow-none">
-        <div className="absolute inset-x-0 top-0 h-1.5" style={{ backgroundColor: brandColor }} />
 
         <header className="flex items-start justify-between gap-8">
           <div className="max-w-[330px]">
