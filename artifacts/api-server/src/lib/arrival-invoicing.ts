@@ -34,6 +34,10 @@ const destinationStatuses = [...new Set([
 
 export async function invoiceAwaitsArrival(invoiceId: string) {
   try {
+    const availability = await db.execute<{ available: boolean }>(sql`
+      SELECT to_regclass('arrival_invoice_jobs') IS NOT NULL AS available
+    `);
+    if (!availability.rows[0]?.available) return false;
     const result = await db.execute(sql`SELECT 1 FROM arrival_invoice_jobs WHERE invoice_id = ${invoiceId}`);
     return result.rows.length > 0;
   } catch (error) {
