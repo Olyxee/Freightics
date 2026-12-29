@@ -5,6 +5,7 @@ import { S3Client, GetObjectCommand, GetObjectTaggingCommand } from "@aws-sdk/cl
 import { z } from "zod";
 import { auditLogsTable, db, inboundEmailMessagesTable, quoteRequestsTable, workspaceEmailConnectionsTable } from "@workspace/db";
 import { requireAuth, requireMinimumRole } from "../lib/auth";
+import { enquiryEmailSource, extractEnquiryDetails } from "../lib/rfq-extraction";
 import { newRfqInbox } from "../lib/rfq-email";
 import { documentExpiry, documentRetentionDays } from "../lib/document-retention";
 
@@ -17,6 +18,7 @@ const message = z.object({
   subject: z.string().max(300),
   body: z.string().max(100_000),
   contact: z.object({ forwarded: z.boolean().optional(), email: email.optional().catch(undefined),
+    replyToEmail: email.optional().catch(undefined), replyToName: z.string().max(300).optional().catch(undefined),
     name: z.string().max(300).optional().catch(undefined), phone: z.string().max(200).optional(),
     companyName: z.string().max(200).optional() }).default({}),
   attachments: z.array(z.object({
@@ -126,8 +128,8 @@ router.post("/internal/rfq-email", async (req, res) => {
     if (!inserted.length) return;
     const rfqId = randomUUID();
     await tx.insert(quoteRequestsTable).values({
-      id: rfqId, businessId, source: "email", inboundMessageId: id, subject,
-      originalBody: body, attachments, extractedData: contact.forwarded ? { forwarded: true } : contact,
+      id: rfqId, businessId, source: enquiryEmailSource(subject, body), inboundMessageId: id, subject,
+      originalBody: body, attachments, extractedData: extractEnquiryDetails(body, contact),
     });
     await tx.insert(auditLogsTable).values({
       id: randomUUID(), businessId, action: "RECEIVE_RFQ_EMAIL", entityType: "quote_request", entityId: rfqId,

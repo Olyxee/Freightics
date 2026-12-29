@@ -1,8 +1,9 @@
+import { FreightRoute } from "@/components/freight-route";
 import { Button } from "@/components/ui/button";
 import { ConnectRfqWebsite } from "@/components/connect-rfq-website";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useMemo, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useSearch } from "wouter";
 import {
   MoreHorizontal,
@@ -22,9 +23,8 @@ import QuotationWorkspace from "./quotation-workspace";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { CustomerSearch } from "@/components/customer-search";
-import { RfqCustomerReview } from "@/components/rfq-customer-review";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
-import { Reply, Trash2 } from "lucide-react";
+import { FileText, Package, Pencil, Receipt, Trash2 } from "lucide-react";
 
 type Quote = {
   id: string;
@@ -33,8 +33,10 @@ type Quote = {
   currency: string;
   total: string;
   updatedAt: string;
-  customerId: string;
+  customerId: string | null;
   requestId?: string;
+  jobId?: string | null;
+  invoiceId?: string | null;
 };
 type Customer = {
   id: string;
@@ -49,6 +51,7 @@ type Request = {
   id: string;
   source: string;
   subject?: string | null;
+  createdAt?: string;
   extractedData?: Record<string, unknown>;
 };
 const norm = (v: unknown) =>
@@ -58,11 +61,26 @@ const norm = (v: unknown) =>
 
 const quotationFilters = [
   { value: "all", label: "All" },
-  { value: "open", label: "Open" },
-  { value: "closed", label: "Closed" },
+  { value: "new", label: "New" },
   { value: "archived", label: "Archived" },
 ] as const;
-const closedStatuses = new Set(["accepted", "rejected", "expired", "converted"]);
+const sourceLabels: Record<string, string> = {
+  website: "Website enquiry",
+  email: "Email enquiry",
+  manual: "Manually created",
+};
+
+function enquiryTitle(request?: Request, fallback = "Freight enquiry") {
+  const details = request?.extractedData;
+  const value = (key: string) => typeof details?.[key] === "string" ? details[key].trim() : "";
+  const cargo = value("cargoType") || value("cargoDescription") || value("goodsDescription");
+  const origin = value("origin");
+  const destination = value("destination");
+  if (cargo) return cargo;
+  if (origin || destination) return <FreightRoute origin={origin} destination={destination} mode={value("transportMode")} />;
+  return request?.subject?.trim() || fallback;
+}
+
 const quotationStatusStyles: Record<string, { label: string; tone: string }> = {
   sent: { label: "Sent", tone: "bg-emerald-500/10 text-emerald-800 dark:text-emerald-300" },
   accepted: { label: "Accepted", tone: "bg-emerald-500/10 text-emerald-800 dark:text-emerald-300" },
@@ -99,15 +117,21 @@ export default function QuotesPage() {
     queryFn: () => apiFetch<{ data: Request[] }>("/api/quotes/requests"),
   });
   const [filter, setFilter] = useState<(typeof quotationFilters)[number]["value"]>("all");
+  const [sourceFilter, setSourceFilter] = useState("all");
   const allQuotes = quotes.data?.data ?? [];
+  const enquiries = requests.data?.data ?? [];
+  const requestsById = new Map(enquiries.map(request => [request.id, request]));
   const linkedRequests = new Set(allQuotes.map(quote => quote.requestId));
-  const visibleRequests = (filter !== "all" && filter !== "open") || !quotes.isSuccess
-    ? []
-    : (requests.data?.data ?? []).filter(request => !linkedRequests.has(request.id));
-  const visibleQuotes = allQuotes.filter(quote =>
-    filter === "archived" ? quote.status === "archived"
-      : quote.status !== "archived" && (filter === "all" || (filter === "closed") === closedStatuses.has(quote.status)),
-  );
+  const matchesSource = (source?: string) => sourceFilter === "all" || sourceFilter === source;
+  const showEnquiries = filter !== "archived";
+  const visibleRequests = showEnquiries && quotes.isSuccess
+    ? enquiries.filter(request => !linkedRequests.has(request.id) && matchesSource(request.source))
+    : [];
+  const visibleQuotes = filter === "new" ? [] : allQuotes.filter(quote => {
+    const source = quote.requestId ? requestsById.get(quote.requestId)?.source : undefined;
+    if (!matchesSource(source)) return false;
+    return (filter === "archived") === (quote.status === "archived");
+  });
   const [selectedQuote, setSelected] = useState<Quote | null>(null);
   const [, navigate] = useLocation();
   const search = new URLSearchParams(useSearch());
@@ -121,23 +145,18 @@ export default function QuotesPage() {
   const [creating, setCreating] = useState(false);
   const [customerSearch, setCustomerSearch] = useState("");
   const [draftCustomer, setDraftCustomer] = useState<Customer | null>(null);
-  const [activeRfq,setActiveRfq] = useState<Request|null>(null);
-  const [rfqCustomer,setRfqCustomer] = useState<Customer|null>(null);
-  const cache = useQueryClient();
+  const [activeRfq, setActiveRfq] = useState<Request | null>(null);
   const linkedCustomerId = activeRfq?.customerId;
   const linkedCustomer = useQuery({
     queryKey: ["rfq-linked-client", user?.businessId, linkedCustomerId],
-    enabled: Boolean(linkedCustomerId && !rfqCustomer),
+    enabled: Boolean(linkedCustomerId),
     queryFn: () => apiFetch<Customer>(`/api/customers/${encodeURIComponent(linkedCustomerId ?? "")}`),
   });
-  const name = (id: string) => {
-    const c = customers.data?.data.find((x) => x.id === id);
-    return c?.companyName || c?.fullName || "Customer";
+  const name = (id: string | null) => {
+    const client = customers.data?.data.find(item => item.id === id);
+    return client?.companyName || client?.fullName || "Customer";
   };
-  const source = (id?: string) =>
-    requests.data?.data.find((x) => x.id === id)?.source || "website";
-  const request =
-    selected && requests.data?.data.find((x) => x.id === selected.requestId);
+  const request = selected?.requestId ? requestsById.get(selected.requestId) : undefined;
   const incoming = (request?.extractedData || {}) as Record<string, unknown>;
   const matches = useMemo(() => {
     if (!selected) return [];
@@ -158,10 +177,6 @@ export default function QuotesPage() {
       .sort((a, b) => b.score - a.score)
       .slice(0, 3);
   }, [selected, customers.data, incoming]);
-  const send = async (id: string) => {
-    setStartEditing(true);
-    setSelected(quotes.data?.data.find(q => q.id === id) ?? null);
-  };
   const copy = async (x: string) => {
     await navigator.clipboard?.writeText(x);
     setNotice("Quotation reference copied");
@@ -171,21 +186,18 @@ export default function QuotesPage() {
     return <div role="status" aria-label="Loading quotations" className="grid min-h-64 place-items-center"><LoaderCircle aria-hidden="true" className="size-7 text-muted-foreground motion-safe:animate-spin" /></div>;
   }
   if (selected) return <QuotationWorkspace key={selected.id} startEditing={startEditing} initial={{...incoming, quoteId:selected.id, customerId:selected.customerId, subject: request ? request.subject : undefined, companyName: incoming.companyName || name(selected.customerId), currency: selected.currency}} close={() => { if (directQuote) navigate("/quotes", { replace: true }); setSelected(null); setStartEditing(false); quotes.refetch(); requests.refetch(); }} />;
-  const clientForRfq = rfqCustomer ?? linkedCustomer.data;
-  if(activeRfq && clientForRfq)return <QuotationWorkspace key={activeRfq.id} startEditing initial={{...activeRfq.extractedData,requestId:activeRfq.id,customerId:clientForRfq.id,companyName:clientForRfq.companyName || clientForRfq.fullName,email:clientForRfq.email}} close={()=>{setActiveRfq(null);setRfqCustomer(null);quotes.refetch();requests.refetch()}}/>;
-  if(activeRfq)return <div className="space-y-4">
-    <Button variant="ghost" onClick={()=>setActiveRfq(null)}>Back to quotations</Button>
-    <h2 className="text-xl font-semibold">{activeRfq.subject || "Freight enquiry"}</h2>
-    {activeRfq.customerId ? linkedCustomer.isError
-      ? <div role="alert" className="space-y-2"><p>Couldn’t load the linked customer.</p><Button variant="outline" onClick={() => linkedCustomer.refetch()}>Try again</Button></div>
-      : <div role="status" aria-label="Loading linked customer" className="grid min-h-48 place-items-center"><LoaderCircle aria-hidden="true" className="size-7 text-muted-foreground motion-safe:animate-spin" /></div>
-      : <RfqCustomerReview key={activeRfq.id} id={activeRfq.id} onLinked={customer=>{
-        setRfqCustomer(customer);
-        cache.setQueryData<{ data: Request[] }>(["quote-requests"], previous => previous && ({
-          ...previous, data: previous.data.map(request => request.id === activeRfq.id ? { ...request, customerId: customer.id } : request),
-        }));
-        void requests.refetch();
-      }}/>}
+  if (activeRfq && (!linkedCustomerId || linkedCustomer.data)) {
+    const client = linkedCustomer.data;
+    return <QuotationWorkspace key={activeRfq.id} startEditing initial={{
+      name: client?.fullName, companyName: client?.companyName, email: client?.email, phone: client?.phone, address: client?.address,
+      ...activeRfq.extractedData, requestId: activeRfq.id, customerId: linkedCustomerId,
+    }} close={() => { setActiveRfq(null); void quotes.refetch(); void requests.refetch(); }} />;
+  }
+  if (activeRfq) return <div className="space-y-4">
+    <Button variant="ghost" onClick={() => setActiveRfq(null)}>Back to quotations</Button>
+    {linkedCustomer.isError
+      ? <div role="alert"><p>Couldn’t load the linked client.</p><Button variant="outline" onClick={() => linkedCustomer.refetch()}>Try again</Button></div>
+      : <div role="status" aria-label="Loading client" className="grid min-h-48 place-items-center"><LoaderCircle className="size-7 motion-safe:animate-spin" /></div>}
   </div>;
   return (
     <div className="mx-auto max-w-6xl space-y-5 sm:p-4">
@@ -241,6 +253,7 @@ export default function QuotesPage() {
         </section>
       ) : (
       <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
       <div role="group" aria-label="Quotation status" className="flex w-fit flex-wrap gap-1 rounded-lg bg-muted p-1">
         {quotationFilters.map(option => (
           <Button key={option.value} type="button" size="sm" variant="ghost"
@@ -250,16 +263,23 @@ export default function QuotesPage() {
           </Button>
         ))}
       </div>
+      <label className="flex items-center gap-2 text-sm">
+        <span className="text-muted-foreground">Source</span>
+        <select value={sourceFilter} onChange={event => setSourceFilter(event.target.value)} className="h-9 rounded-lg border border-input bg-background px-2 text-sm">
+          <option value="all">All sources</option>
+          {Object.entries(sourceLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </label>
+      </div>
       <div className="min-w-0 overflow-x-auto rounded-xl bg-card">
-        {visibleRequests.map(r=><div key={r.id} className="flex flex-wrap items-center justify-between gap-3 p-4"><div><p className="font-medium">{r.subject || "Freight enquiry"}</p><p className="text-xs text-muted-foreground">{r.customerId ? "Customer linked" : "Received RFQ"} · {r.source === "manual" ? "Entered by operator" : r.source}</p></div><Button onClick={()=>{setActiveRfq(r);setRfqCustomer(null)}}>{r.customerId ? "Prepare quotation" : "Link to Customer"}</Button></div>)}
-        {quotes.isError || ((filter === "all" || filter === "open") && requests.isError) ? (
+        {quotes.isError || ((showEnquiries || sourceFilter !== "all") && requests.isError) ? (
           <p role="alert" className="p-4 text-sm text-muted-foreground">Some quotation activity could not be loaded.</p>
-        ) : quotes.isSuccess && (filter === "closed" || filter === "archived" || requests.isSuccess) && !visibleQuotes.length && !visibleRequests.length ? (
+        ) : quotes.isSuccess && ((!showEnquiries && sourceFilter === "all") || requests.isSuccess) && !visibleQuotes.length && !visibleRequests.length ? (
           <p role="status" className="p-6 text-center text-sm text-muted-foreground">
-            {filter === "archived" ? "No archived quotations." : filter === "closed" ? "No closed quotations." : "No open RFQs or quotations."}
+            {sourceFilter !== "all" ? "No enquiries or quotations match these filters." : filter === "new" ? "No new enquiries to prepare." : filter === "archived" ? "No archived quotations." : "No enquiries or quotations yet."}
           </p>
         ) : null}
-        {(quotes.isLoading || visibleQuotes.length > 0) && (
+        {(quotes.isLoading || visibleQuotes.length > 0 || visibleRequests.length > 0) && (
         <table className="w-full text-sm">
           <thead className="border-b bg-muted/30 text-left">
             <tr>
@@ -272,6 +292,16 @@ export default function QuotesPage() {
             </tr>
           </thead>
           <tbody>
+            {visibleRequests.map(request => (
+              <tr key={`rfq-${request.id}`} className="border-b last:border-0 hover:bg-muted/40">
+                <td className="min-w-28 p-3 font-medium">{enquiryTitle(request)}</td>
+                <td className="p-3 text-muted-foreground">{sourceLabels[request.source] ?? "Source unknown"}</td>
+                <td className="p-3"><span className="inline-flex rounded-full bg-violet-500/10 px-2.5 py-1 text-xs font-medium text-violet-800 dark:text-violet-300">New enquiry</span></td>
+                <td className="p-3 text-muted-foreground">—</td>
+                <td className="hidden p-3 text-muted-foreground md:table-cell">{request.createdAt ? new Date(request.createdAt).toLocaleString() : "—"}</td>
+                <td className="p-3 text-right"><Button size="sm" variant="outline" onClick={() => setActiveRfq(request)}>Prepare quotation</Button></td>
+              </tr>
+            ))}
             {(quotes.isLoading || customers.isLoading) && Array.from({length:5},(_,i)=><tr key={`loading-${i}`} aria-hidden="true">{[0,1,2,3,4,5].map(j=><td key={j} className="p-3"><Skeleton className={j===5 ? "h-8 w-8" : "h-5 w-full max-w-40"}/></td>)}</tr>)}
             {!customers.isLoading && visibleQuotes.map((q) => (
               <tr
@@ -283,9 +313,11 @@ export default function QuotesPage() {
                 }}
                 className="cursor-pointer border-b last:border-0 hover:bg-muted/40 focus-within:bg-muted/30"
               >
-                <td className="p-3 font-medium"><button type="button" onClick={() => setSelected(q)} className="block rounded-sm bg-transparent py-2 text-left text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{name(q.customerId)}</button></td>
+                <td className="p-3 font-medium"><button type="button" onClick={() => setSelected(q)} className="block rounded-sm bg-transparent py-2 text-left text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{q.customerId ? name(q.customerId) : enquiryTitle(q.requestId ? requestsById.get(q.requestId) : undefined, q.reference)}</button></td>
                 <td className="max-w-28 break-all p-2 text-muted-foreground sm:max-w-none sm:p-3">
-                  {website ? <a href={website} target="_blank" rel="noopener noreferrer" className="normal-case text-foreground underline-offset-4 hover:underline">{website}</a> : <span className="normal-case">Website not configured</span>}
+                  {q.requestId && requestsById.get(q.requestId)?.source === "website" && website
+                    ? <a href={website} target="_blank" rel="noopener noreferrer" className="text-foreground underline-offset-4 hover:underline">Website enquiry</a>
+                    : sourceLabels[(q.requestId && requestsById.get(q.requestId)?.source) || ""] ?? "Source unknown"}
                 </td>
                 <td className="p-3">
                   <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${quotationStatusStyles[q.status]?.tone ?? "bg-muted text-muted-foreground"}`}>
@@ -302,7 +334,18 @@ export default function QuotesPage() {
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild><button type="button" aria-label={`Actions for ${name(q.customerId)}`} className="flex h-10 w-10 items-center justify-center rounded-lg bg-transparent text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><MoreHorizontal className="h-4 w-4" /></button></DropdownMenuTrigger>
                     <DropdownMenuContent align="end" sideOffset={6} className="w-56 rounded-xl border-0 bg-popover p-1.5 shadow-lg">
-                      <DropdownMenuItem disabled={q.status === "archived"} onSelect={() => send(q.id)} className="gap-3 rounded-lg px-3 py-2.5 focus:bg-muted focus:text-foreground"><Reply className="h-4 w-4" />Reply with quotation</DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => { setStartEditing(false); setSelected(q); }} className="gap-3">
+                        <FileText className="size-4" />View quotation
+                      </DropdownMenuItem>
+                      {(user?.role === "owner" || user?.role === "admin") && (q.status === "draft" || q.status === "changes_requested") && (
+                        <DropdownMenuItem onSelect={() => { setStartEditing(true); setSelected(q); }} className="gap-3">
+                          <Pencil className="size-4" />{q.status === "draft" ? "Edit draft" : "Revise quotation"}
+                        </DropdownMenuItem>
+                      )}
+                      {(q.status === "accepted" || q.status === "converted") && <>
+                        {q.jobId && <DropdownMenuItem asChild className="gap-3"><Link href={`/orders/${q.jobId}`}><Package className="size-4" />Open job</Link></DropdownMenuItem>}
+                        {q.invoiceId && <DropdownMenuItem asChild className="gap-3"><Link href={`/invoices/${q.invoiceId}`}><Receipt className="size-4" />Open invoice</Link></DropdownMenuItem>}
+                      </>}
                       {(["admin", "owner"].includes(user?.role || "") && removableStatuses.has(q.status)) && (
                         <>
                           <DropdownMenuSeparator className="mx-2 bg-muted" />

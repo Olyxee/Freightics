@@ -18,7 +18,7 @@ export const quoteRequestsTable = pgTable("quote_requests", {
 
 export const quotesTable = pgTable("quotes", {
   id: text("id").primaryKey(), businessId: text("business_id").notNull().references(() => businessesTable.id),
-  requestId: text("request_id").notNull().references(() => quoteRequestsTable.id), customerId: text("customer_id").notNull().references(() => customersTable.id),
+  requestId: text("request_id").notNull().references(() => quoteRequestsTable.id), customerId: text("customer_id").references(() => customersTable.id),
   reference: text("reference").notNull(), version: numeric("version", { precision: 8, scale: 0 }).notNull().default("1"),
   status: text("status", { enum: QUOTE_STATUSES }).notNull().default("draft"), currency: text("currency").notNull().default("ZAR"),
   subtotal: numeric("subtotal", { precision: 14, scale: 2 }).notNull().default("0"), tax: numeric("tax", { precision: 14, scale: 2 }).notNull().default("0"),

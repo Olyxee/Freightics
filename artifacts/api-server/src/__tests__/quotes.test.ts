@@ -119,3 +119,36 @@ describe("quotation write boundaries",()=>{
    expect(mocks.invoiceEmail).not.toHaveBeenCalled();
  });
 });
+
+it.each([
+  { label: "new enquiry", clients: [], linkedId: null, review: false },
+  { label: "exact match", clients: [{ id: "existing", fullName: "Jane Smith", email: "jane@example.com" }], linkedId: "existing", review: false },
+  { label: "ambiguous match", clients: [{ id: "existing", fullName: "Jane Smith", email: "other@example.com" }], linkedId: null, review: true },
+])("issues or requests review for a $label without creating a client", async ({ clients, linkedId, review }) => {
+  const set = vi.fn(() => ({ where: async () => undefined }));
+  const insert = vi.fn(() => ({ values: async () => undefined }));
+  mocks.ownerEmail.mockClear();
+  mocks.ownerEmail.mockResolvedValueOnce({ success: true, messageId: "test-message" });
+  const select = vi.fn()
+    .mockReturnValueOnce({ from: () => ({ where: () => ({ for: async () => [{ id: "quote", customerId: null, status: "draft", total: "100", version: "1", reference: "Q-1" }] }) }) })
+    .mockReturnValueOnce({ from: () => ({ where: async () => clients }) })
+    .mockReturnValueOnce({ from: () => ({ where: async () => [{ description: "Freight" }] }) });
+  mocks.transaction.mockImplementationOnce(run => run({
+    select, insert, update: () => ({ set }),
+    query: {
+      businessesTable: { findFirst: async () => ({ name: "Forwarder" }) },
+      quoteRevisionsTable: { findFirst: async () => ({ snapshot: { shipmentDetails: { name: "Jane Smith", email: "jane@example.com" } } }) },
+    },
+  }));
+  const result = await request(app).post("/quotes/quote/send").expect(200);
+  if (review) {
+    expect(result.body.review).toHaveLength(1);
+    expect(mocks.ownerEmail).not.toHaveBeenCalled();
+    expect(insert).not.toHaveBeenCalled();
+  } else {
+    expect(result.body.status).toBe("sent");
+    expect(mocks.ownerEmail).toHaveBeenCalledWith(expect.objectContaining({ recipient: "jane@example.com" }));
+    expect(set).toHaveBeenCalledWith(expect.objectContaining({ customerId: linkedId }));
+    expect(insert).toHaveBeenCalledOnce();
+  }
+});

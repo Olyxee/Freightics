@@ -69,3 +69,27 @@ it.each([true, false])("creates an RFQ only once (first delivery: %s)", async fi
   expect(writes).toHaveBeenCalledTimes(first ? 3 : 1);
   if (first) expect(writes).toHaveBeenNthCalledWith(2, expect.objectContaining({ businessId: "workspace-a", source: "email" }));
 });
+
+it("prefills website enquiries from the submitted fields ahead of the mail sender", async () => {
+  const { extractEnquiryDetails } = await import("../lib/rfq-extraction");
+  expect(extractEnquiryDetails("Full name: Jane Smith\nEmail address: jane@example.com\nOrigin: Durban\nDestination: London\nFreight mode: Sea freight\nGross weight: 120 kg", {
+    name: "Website robot", email: "forms@example.com", forwarded: true,
+  })).toMatchObject({ name: "Jane Smith", email: "jane@example.com", origin: "Durban", destination: "London", transportMode: "SEA", weight: "120 kg" });
+  expect(extractEnquiryDetails("Cargo description: Clothing", { email: "forms@example.com" }).email).toBeUndefined();
+});
+
+it("recognises the FreightShift form and explicitly marked website enquiries", async () => {
+  const { enquiryEmailSource } = await import("../lib/rfq-extraction");
+  expect(enquiryEmailSource("Fwd: New FreightShift Quote Request", "Name: Jane")).toBe("website");
+  expect(enquiryEmailSource("Freight enquiry", "RFQ Source: Website")).toBe("website");
+  expect(enquiryEmailSource("Freight enquiry", "Can you quote the shipment?")).toBe("email");
+});
+
+it("reads the FreightShift form's Mode and Goods labels", async () => {
+  const { extractEnquiryDetails, enquiryEmailSource } = await import("../lib/rfq-extraction");
+  expect(extractEnquiryDetails("Name: Jane Smith\nMode: Sea Freight\nCargo type: LCL\nGoods: Cotton shirts", {}))
+    .toMatchObject({ cargoType: "Cotton shirts", transportMode: "SEA" });
+  expect(extractEnquiryDetails("Mode: Air Freight\nCargo type: Machinery", {}))
+    .toMatchObject({ cargoType: "Machinery", transportMode: "AIR" });
+  expect(enquiryEmailSource("New Quote Request — Jane Smith (Air Freight)", "")).toBe("website");
+});

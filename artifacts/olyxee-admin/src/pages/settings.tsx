@@ -536,6 +536,32 @@ function formatPaymentDetails(profile:typeof EMPTY_INVOICE_PROFILE){
   return [["Bank",profile.bank],["Account Name",profile.accountName],["Account Number",profile.accountNumber],["Branch Code",profile.branchCode],["Account Type",profile.accountType]].filter(([,value])=>value.trim()).map(([label,value])=>`${label}: ${value.trim()}`).concat(profile.paymentExtra.trim()?profile.paymentExtra.trim():[]).join("\n");
 }
 
+function QuotationValiditySetting() {
+  const { user } = useAuth();
+  const cache = useQueryClient();
+  const key = ["quotation-validity", user?.businessId];
+  const [days, setDays] = useState("");
+  const setting = useQuery({ queryKey: key, enabled: !!user?.businessId,
+    queryFn: () => apiFetch<{ days: number }>("/api/settings/quotation-validity") });
+  const save = useMutation({
+    mutationFn: () => apiFetch<{ days: number }>("/api/settings/quotation-validity", { method: "PUT", body: { days: Number(days) } }),
+    onSuccess: result => { cache.setQueryData(key, result); setDays(""); toast.success("Quotation validity saved"); },
+    onError: error => toast.error(error.message),
+  });
+  return <section className="space-y-2">
+    <Label htmlFor="quotation-validity">Quotation validity</Label>
+    {setting.isError ? <Button type="button" variant="outline" onClick={() => setting.refetch()}>Retry</Button> :
+      <div className="flex items-center gap-2">
+        <Input id="quotation-validity" type="number" min={1} max={365} step={1} value={days || setting.data?.days || ""}
+          disabled={!setting.data || save.isPending || user?.role !== "owner"} onChange={event => setDays(event.target.value)} className="w-24" />
+        <span className="text-sm text-muted-foreground">days from sending</span>
+        {user?.role === "owner" && <Button type="button" size="sm" variant="outline"
+          disabled={save.isPending || !days || !Number.isInteger(Number(days)) || Number(days) < 1 || Number(days) > 365 || Number(days) === setting.data?.days}
+          onClick={() => save.mutate()}>{save.isPending ? "Saving…" : "Save validity"}</Button>}
+      </div>}
+  </section>;
+}
+
 function QuotationInvoiceTiming() {
   const { user } = useAuth();
   const client = useQueryClient();
@@ -984,6 +1010,7 @@ export default function SettingsPage({ inModal = false }: { inModal?: boolean } 
                 return (
                   <div>
                     <PageHeader title="RFQ Integrations" />
+                    <div className="mb-5"><QuotationValiditySetting /></div>
                     <RfqIntegrations />
                   </div>
                 );

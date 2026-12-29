@@ -113,6 +113,9 @@ def contact_details(message, body):
     details = {}
     if len(sender) == 1:
         details.update(email=sender[0].addr_spec, name=sender[0].display_name[:300])
+    reply_to = getattr(message["Reply-To"], "addresses", ())
+    if len(reply_to) == 1:
+        details.update(replyToEmail=reply_to[0].addr_spec, replyToName=reply_to[0].display_name[:300])
     for field, label in [("phone", r"phone|tel|mobile"), ("companyName", r"company|organisation|organization")]:
         match = re.search(rf"^(?:{label})\s*:\s*([^\r\n]+)", body, re.I | re.M)
         if match:
