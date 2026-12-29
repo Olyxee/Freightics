@@ -35,7 +35,7 @@ export default function QuotationWorkspace({ initial, close, startEditing = fals
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const canDelete = record && (user?.role === "owner" || user?.role === "admin")
-    && ["draft", "sent", "rejected", "expired", "changes_requested"].includes(record.status);
+    && ["draft", "sent", "rejected", "expired", "changes_requested", "accepted", "converted"].includes(record.status);
 
   async function deleteQuotation() {
     if (!record || !canDelete || deleting) return;
@@ -171,7 +171,7 @@ export default function QuotationWorkspace({ initial, close, startEditing = fals
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Delete quotation?</DialogTitle>
-          <DialogDescription>The quotation moves to Archived and its shared client link stops working.</DialogDescription>
+          <DialogDescription>The quotation moves to Archived and its shared client link stops working. Linked jobs and invoices are retained.</DialogDescription>
         </DialogHeader>
         {deleteError && <p role="alert" className="text-sm text-destructive">{deleteError}</p>}
         <div className="flex justify-end gap-2">

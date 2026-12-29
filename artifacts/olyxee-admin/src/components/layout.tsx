@@ -4,7 +4,7 @@ import { PageTrail } from "./page-trail";
 import { Link, useLocation } from "wouter";
 import {
   LayoutDashboard, Users, Package, Wallet, FileText,
-  Menu, Moon, Sun, Settings, LogOut, User, ChevronDown, ChevronRight, BriefcaseBusiness, CircleArrowUp,
+  Menu, Moon, Sun, Settings, LogOut, User, ChevronDown, ChevronRight, BriefcaseBusiness, Rocket,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
@@ -177,8 +177,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           <Link href="/upgrade" className="group mb-3 flex min-h-11 items-center gap-2.5 rounded-xl bg-sidebar-accent/50 px-2.5 py-2 text-sidebar-foreground transition-colors hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             {business.plan === "business"
               ? <BriefcaseBusiness aria-hidden="true" className="size-4 shrink-0" />
-              : <CircleArrowUp aria-hidden="true" className="size-4 shrink-0" />}
-            <span className="flex-1 text-sm font-semibold">{business.plan === "business" ? "Business plan" : "Upgrade to Business"}</span>
+              : <Rocket aria-hidden="true" className="size-4 shrink-0" />}
+            <span className="flex-1 text-sm font-semibold">{business.plan === "business" ? "Business plan" : "Upgrade"}</span>
             <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-sidebar-foreground/50 motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5" />
           </Link>
         )}

@@ -52,6 +52,7 @@ type Request = {
   source: string;
   subject?: string | null;
   createdAt?: string;
+  status?: string;
   extractedData?: Record<string, unknown>;
 };
 const norm = (v: unknown) =>
@@ -91,7 +92,7 @@ const quotationStatusStyles: Record<string, { label: string; tone: string }> = {
   converted: { label: "Converted", tone: "bg-muted text-muted-foreground" },
   archived: { label: "Archived", tone: "bg-muted text-muted-foreground" },
 };
-const removableStatuses = new Set(["draft", "sent", "rejected", "expired", "changes_requested"]);
+const removableStatuses = new Set(["draft", "sent", "rejected", "expired", "changes_requested", "accepted", "converted"]);
 
 export default function QuotesPage() {
   const { user } = useAuth();
@@ -123,9 +124,8 @@ export default function QuotesPage() {
   const requestsById = new Map(enquiries.map(request => [request.id, request]));
   const linkedRequests = new Set(allQuotes.map(quote => quote.requestId));
   const matchesSource = (source?: string) => sourceFilter === "all" || sourceFilter === source;
-  const showEnquiries = filter !== "archived";
-  const visibleRequests = showEnquiries && quotes.isSuccess
-    ? enquiries.filter(request => !linkedRequests.has(request.id) && matchesSource(request.source))
+  const visibleRequests = quotes.isSuccess
+    ? enquiries.filter(request => !linkedRequests.has(request.id) && matchesSource(request.source) && ((filter === "archived") === (request.status === "archived")))
     : [];
   const visibleQuotes = filter === "new" ? [] : allQuotes.filter(quote => {
     const source = quote.requestId ? requestsById.get(quote.requestId)?.source : undefined;
@@ -139,7 +139,7 @@ export default function QuotesPage() {
   const selected = selectedQuote ?? allQuotes.find(quote => quote.id === directQuote) ?? null;
   const [startEditing, setStartEditing] = useState(false);
   const [notice, setNotice] = useState("");
-  const [archiveTarget, setArchiveTarget] = useState<Quote | null>(null);
+  const [archiveTarget, setArchiveTarget] = useState<{ id: string; enquiry?: boolean } | null>(null);
   const [archiving, setArchiving] = useState(false);
   const [archiveError, setArchiveError] = useState("");
   const [creating, setCreating] = useState(false);
@@ -225,7 +225,7 @@ export default function QuotesPage() {
               <div className="flex items-center justify-between gap-3 pt-3"><Button variant="ghost" onClick={()=>setCreating(false)}>Cancel</Button><Button variant="secondary" asChild><Link href="/customers">Add customer in Clients</Link></Button></div>
             </DialogContent>
           </Dialog>
-          <Dialog open={!!archiveTarget} onOpenChange={value=>{if(!value&&!archiving)setArchiveTarget(null)}}><DialogContent><DialogHeader><DialogTitle>Delete quotation?</DialogTitle><DialogDescription>This moves the quotation to Archived and disables its client link. Its history is retained.</DialogDescription></DialogHeader>{archiveError&&<p role="alert">{archiveError}</p>}<div className="flex justify-end gap-2"><Button variant="ghost" disabled={archiving} onClick={()=>setArchiveTarget(null)}>Cancel</Button><Button variant="destructive" disabled={archiving} onClick={async()=>{if(!archiveTarget)return;setArchiving(true);setArchiveError("");try{await apiFetch(`/api/quotes/${archiveTarget.id}/archive`,{method:"POST"});await quotes.refetch();setArchiveTarget(null);setNotice("Quotation moved to Archived")}catch(e){setArchiveError(e instanceof Error?e.message:"Unable to delete quotation")}finally{setArchiving(false)}}}>{archiving?"Deleting…":"Delete quotation"}</Button></div></DialogContent></Dialog>
+          <Dialog open={!!archiveTarget} onOpenChange={value=>{if(!value&&!archiving)setArchiveTarget(null)}}><DialogContent><DialogHeader><DialogTitle>{archiveTarget?.enquiry ? "Delete enquiry?" : "Delete quotation?"}</DialogTitle><DialogDescription>This moves the record to Archived and disables any shared quotation link. Linked jobs and invoices are retained.</DialogDescription></DialogHeader>{archiveError&&<p role="alert">{archiveError}</p>}<div className="flex justify-end gap-2"><Button variant="ghost" disabled={archiving} onClick={()=>setArchiveTarget(null)}>Cancel</Button><Button variant="destructive" disabled={archiving} onClick={async()=>{if(!archiveTarget)return;setArchiving(true);setArchiveError("");try{await apiFetch(`/api/quotes/${archiveTarget.enquiry ? "requests/" : ""}${archiveTarget.id}/archive`,{method:"POST"});await Promise.all([quotes.refetch(), requests.refetch()]);setArchiveTarget(null);setNotice("Moved to Archived")}catch(e){setArchiveError(e instanceof Error?e.message:"Unable to delete quotation")}finally{setArchiving(false)}}}>{archiving?"Deleting…":"Delete quotation"}</Button></div></DialogContent></Dialog>
 
         </div>
       </div>
@@ -272,9 +272,9 @@ export default function QuotesPage() {
       </label>
       </div>
       <div className="min-w-0 overflow-x-auto rounded-xl bg-card">
-        {quotes.isError || ((showEnquiries || sourceFilter !== "all") && requests.isError) ? (
+        {quotes.isError || requests.isError ? (
           <p role="alert" className="p-4 text-sm text-muted-foreground">Some quotation activity could not be loaded.</p>
-        ) : quotes.isSuccess && ((!showEnquiries && sourceFilter === "all") || requests.isSuccess) && !visibleQuotes.length && !visibleRequests.length ? (
+        ) : quotes.isSuccess && requests.isSuccess && !visibleQuotes.length && !visibleRequests.length ? (
           <p role="status" className="p-6 text-center text-sm text-muted-foreground">
             {sourceFilter !== "all" ? "No enquiries or quotations match these filters." : filter === "new" ? "No new enquiries to prepare." : filter === "archived" ? "No archived quotations." : "No enquiries or quotations yet."}
           </p>
@@ -296,10 +296,13 @@ export default function QuotesPage() {
               <tr key={`rfq-${request.id}`} className="border-b last:border-0 hover:bg-muted/40">
                 <td className="min-w-28 p-3 font-medium">{enquiryTitle(request)}</td>
                 <td className="p-3 text-muted-foreground">{sourceLabels[request.source] ?? "Source unknown"}</td>
-                <td className="p-3"><span className="inline-flex rounded-full bg-violet-500/10 px-2.5 py-1 text-xs font-medium text-violet-800 dark:text-violet-300">New enquiry</span></td>
+                <td className="p-3"><span className="inline-flex rounded-full bg-violet-500/10 px-2.5 py-1 text-xs font-medium text-violet-800 dark:text-violet-300">{request.status === "archived" ? "Archived" : "New enquiry"}</span></td>
                 <td className="p-3 text-muted-foreground">—</td>
                 <td className="hidden p-3 text-muted-foreground md:table-cell">{request.createdAt ? new Date(request.createdAt).toLocaleString() : "—"}</td>
-                <td className="p-3 text-right"><Button size="sm" variant="outline" onClick={() => setActiveRfq(request)}>Prepare quotation</Button></td>
+                <td className="p-3 text-right">{request.status !== "archived" && <div className="flex items-center justify-end gap-1">
+                  <Button size="sm" variant="outline" onClick={() => setActiveRfq(request)}>Prepare quotation</Button>
+                  {(user?.role === "owner" || user?.role === "admin") && <Button size="icon" variant="ghost" aria-label="Delete enquiry" title="Delete enquiry" className="text-destructive" onClick={() => { setArchiveError(""); setArchiveTarget({ id: request.id, enquiry: true }); }}><Trash2 className="size-4" /></Button>}
+                </div>}</td>
               </tr>
             ))}
             {(quotes.isLoading || customers.isLoading) && Array.from({length:5},(_,i)=><tr key={`loading-${i}`} aria-hidden="true">{[0,1,2,3,4,5].map(j=><td key={j} className="p-3"><Skeleton className={j===5 ? "h-8 w-8" : "h-5 w-full max-w-40"}/></td>)}</tr>)}
@@ -342,7 +345,7 @@ export default function QuotesPage() {
                           <Pencil className="size-4" />{q.status === "draft" ? "Edit draft" : "Revise quotation"}
                         </DropdownMenuItem>
                       )}
-                      {(q.status === "accepted" || q.status === "converted") && <>
+                      {(q.jobId || q.invoiceId) && <>
                         {q.jobId && <DropdownMenuItem asChild className="gap-3"><Link href={`/orders/${q.jobId}`}><Package className="size-4" />Open job</Link></DropdownMenuItem>}
                         {q.invoiceId && <DropdownMenuItem asChild className="gap-3"><Link href={`/invoices/${q.invoiceId}`}><Receipt className="size-4" />Open invoice</Link></DropdownMenuItem>}
                       </>}

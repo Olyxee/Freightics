@@ -17,15 +17,15 @@ const labels: Record<string, string> = {
 const modes: Record<string, string> = { air: "AIR", "air freight": "AIR", sea: "SEA", "sea freight": "SEA", ocean: "SEA", "ocean freight": "SEA", road: "ROAD", "road freight": "ROAD" };
 const validEmail = z.string().email();
 
-export function extractEnquiryDetails(body: string, contact: { email?: string; name?: string; phone?: string; companyName?: string; forwarded?: boolean; replyToEmail?: string; replyToName?: string }) {
+export function extractEnquiryDetails(body: string, contact: { email?: string; name?: string; phone?: string; companyName?: string; forwarded?: boolean; replyToEmail?: string; replyToName?: string; transportMode?: string; mode?: string }, subject?: string | null) {
   const fields: Record<string, string> = {};
   const lines = body.split(/\r?\n/);
   for (let index = 0; index < lines.length; index++) {
-    const match = /^\s*([\w ()/-]{1,45}):\s*(.*)$/.exec(lines[index]);
+    const match = /^\s*([\w ()/-]{1,45})(?:\s*:\s*(.*))?$/.exec(lines[index]);
     if (!match) continue;
     const key = labels[match[1].trim().toLowerCase()];
     if (!key || fields[key]) continue;
-    const value = (match[2].trim() || lines[index + 1]?.trim() || "").slice(0, 500);
+    const value = (match[2]?.trim() || lines[index + 1]?.trim() || "").slice(0, 500);
     if (!value || /^[\w ()/-]+:\s*/.test(value)) continue;
     if (key === "email" && !validEmail.safeParse(value).success) continue;
     fields[key] = value;
@@ -41,7 +41,7 @@ export function extractEnquiryDetails(body: string, contact: { email?: string; n
     email: details.email || (!contact.forwarded ? contact.replyToEmail || (!form ? contact.email : undefined) : undefined),
     phone: details.phone || (!contact.forwarded ? contact.phone : undefined),
     companyName: details.companyName || (!contact.forwarded ? contact.companyName : undefined),
-    transportMode: details.transportMode ? modes[details.transportMode.toLowerCase()] : undefined,
+    transportMode: [details.transportMode, contact.transportMode, contact.mode, subject?.match(/\((air|sea|road) freight\)\s*$/i)?.[1]].map(value => value && modes[value.trim().toLowerCase()]).find(Boolean),
     forwarded: contact.forwarded || undefined,
   };
 }

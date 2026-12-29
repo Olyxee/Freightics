@@ -129,7 +129,7 @@ router.post("/internal/rfq-email", async (req, res) => {
     const rfqId = randomUUID();
     await tx.insert(quoteRequestsTable).values({
       id: rfqId, businessId, source: enquiryEmailSource(subject, body), inboundMessageId: id, subject,
-      originalBody: body, attachments, extractedData: extractEnquiryDetails(body, contact),
+      originalBody: body, attachments, extractedData: extractEnquiryDetails(body, contact, subject),
     });
     await tx.insert(auditLogsTable).values({
       id: randomUUID(), businessId, action: "RECEIVE_RFQ_EMAIL", entityType: "quote_request", entityId: rfqId,

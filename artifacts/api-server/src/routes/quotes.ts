@@ -110,14 +110,14 @@ router.get("/quotes", requireAuth, async (req, res) => {
   const businessId = (req as any).businessId as string;
   const status = typeof req.query.status === "string" ? req.query.status : undefined;
   const rows = await db.select().from(quotesTable).where(status ? and(eq(quotesTable.businessId, businessId), eq(quotesTable.status, status as any)) : eq(quotesTable.businessId, businessId)).orderBy(desc(quotesTable.updatedAt));
-  const completed = rows.some(quote => quote.status === "accepted" || quote.status === "converted");
+  const completed = rows.some(quote => quote.status === "accepted" || quote.status === "converted" || quote.status === "archived");
   const links = completed ? await db.execute<{ quote_id: string; order_id: string | null; invoice_id: string | null }>(sql`
     SELECT DISTINCT ON (q.id) q.id AS quote_id, o.id AS order_id, i.id AS invoice_id
     FROM quotes q
     LEFT JOIN quote_events e ON e.quote_id = q.id AND e.business_id = q.business_id AND e.type = 'invoice_created'
     LEFT JOIN orders o ON o.business_id = q.business_id AND o.id = COALESCE(q.converted_order_id, e.metadata->>'orderId')
     LEFT JOIN invoices i ON i.business_id = q.business_id AND i.order_id = o.id
-    WHERE q.business_id = ${businessId} AND q.status IN ('accepted', 'converted')
+    WHERE q.business_id = ${businessId} AND q.status IN ('accepted', 'converted', 'archived')
     ORDER BY q.id, e.created_at DESC
   `) : null;
   const byQuote = new Map(links?.rows.map(row => [row.quote_id, row]));
@@ -132,7 +132,7 @@ router.get("/quotes/requests", requireAuth, async (req, res) => {
   res.json({ data: requests.map(request => {
     if (!request.inboundMessageId || !request.originalBody) return request;
     const details = request.extractedData as Parameters<typeof extractEnquiryDetails>[1] | null;
-    const extracted = extractEnquiryDetails(request.originalBody, details ?? {});
+    const extracted = extractEnquiryDetails(request.originalBody, details ?? {}, request.subject);
     return { ...request, source: request.source === "website" ? "website" : enquiryEmailSource(request.subject, request.originalBody), extractedData: { ...details, ...extracted } };
   }) });
 });
@@ -201,6 +201,7 @@ router.post("/quotes", requireAuth, requireMinimumRole("admin"), async (req, res
   const customer = parsed.data.customerId ? await db.query.customersTable.findFirst({ where: and(eq(customersTable.id, parsed.data.customerId), eq(customersTable.businessId, businessId)) }) : null;
   if (parsed.data.customerId && !customer) { res.status(404).json({ error: "Customer not found" }); return; }
   const request = parsed.data.requestId ? await db.query.quoteRequestsTable.findFirst({ where: and(eq(quoteRequestsTable.id, parsed.data.requestId), eq(quoteRequestsTable.businessId, businessId)) }) : undefined;
+  if (request?.status === "archived") { res.status(409).json({ error: "This enquiry is archived." }); return; }
   if (parsed.data.requestId && !request) { res.status(404).json({ error: "Quotation request not found" }); return; }
   if (request?.customerId && parsed.data.customerId && request.customerId !== parsed.data.customerId) {
     res.status(409).json({ error: "This enquiry is linked to another client." }); return;
@@ -256,13 +257,28 @@ router.get("/quotes/:id", requireAuth, async (req, res) => {
   res.json({ ...data, items, revisions, shipmentDetails: snapshot?.shipmentDetails ?? {} });
 });
 
+router.post("/quotes/requests/:id/archive", requireAuth, requireMinimumRole("admin"), async (req, res) => {
+  const { businessId, userId } = req as any;
+  const id = String(req.params.id);
+  const archived = await db.transaction(async tx => {
+    const scope = and(eq(quoteRequestsTable.id, id), eq(quoteRequestsTable.businessId, businessId));
+    const [rfq] = await tx.select().from(quoteRequestsTable).where(scope).for("update");
+    if (!rfq) return false;
+    if (rfq.status === "archived") return true;
+    await tx.update(quoteRequestsTable).set({ status: "archived" }).where(scope);
+    await tx.insert(auditLogsTable).values({ id: generateId(), businessId, userId, action: "ARCHIVE_RFQ", entityType: "quote_request", entityId: id });
+    return true;
+  });
+  res.status(archived ? 200 : 404).json(archived ? { archived } : { error: "Enquiry not found" });
+});
+
 router.post("/quotes/:id/archive", requireAuth, requireMinimumRole("admin"), async (req, res) => {
   const businessId = (req as any).businessId as string;
   const result = await db.transaction(async tx => {
     const [quote] = await tx.select().from(quotesTable).where(and(eq(quotesTable.id, String(req.params.id)), eq(quotesTable.businessId, businessId))).for("update");
     if (!quote) return { status: 404, error: "Quotation not found" };
     if (quote.status === "archived") return { status: 200, archived: true };
-    if (!["draft", "sent", "rejected", "expired", "changes_requested"].includes(quote.status)) return { status: 409, error: "Accepted or converted quotations must be retained." };
+    if (!["draft", "sent", "rejected", "expired", "changes_requested", "accepted", "converted"].includes(quote.status)) return { status: 409, error: "This quotation cannot be archived." };
     await tx.update(quotesTable).set({status:"archived",acceptanceTokenHash:null,acceptanceTokenExpiresAt:null,updatedAt:new Date()}).where(eq(quotesTable.id,quote.id));
     await tx.insert(quoteEventsTable).values({id:generateId(),businessId,quoteId:quote.id,type:"archived",actorId:(req as any).userId,metadata:{previousStatus:quote.status}});
     return { status: 200, archived: true };

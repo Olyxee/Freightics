@@ -6,9 +6,9 @@ import { useAuth } from "@/contexts/auth-context";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
-import { Plus, UserRound } from "lucide-react";
+import { ArrowDown, ArrowUp, Minus, Plus, UserRound } from "lucide-react";
 import { CreateOrderDialog } from "./orders";
-import { Cell, Legend, Line, LineChart, Pie, PieChart } from "recharts";
+import { Area, AreaChart, Cell, Legend, Line, LineChart, Pie, PieChart } from "recharts";
 import { useState } from "react";
 import { CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
@@ -90,6 +90,16 @@ function ActivityGraph({ title, href, series, metric, total, paid, format = (val
     const row = byDay.get(Number(point.day.slice(8)));
     if (row) row[point.day.startsWith(currentMonth) ? "current" : "previous"] = point[metric];
   }
+  const isRevenue = metric === "revenue";
+  const comparableDays = [...byDay.values()].filter(day => day.current !== undefined && day.previous !== undefined);
+  const monthToDate = [...byDay.values()].reduce((sum, day) => sum + (day.current ?? 0), 0);
+  const currentRevenue = comparableDays.reduce((sum, day) => sum + (day.current ?? 0), 0);
+  const previousRevenue = comparableDays.reduce((sum, day) => sum + (day.previous ?? 0), 0);
+  const growth = previousRevenue > 0 ? (currentRevenue - previousRevenue) / previousRevenue : null;
+  const GrowthIcon = growth === null || growth === 0 ? Minus : growth > 0 ? ArrowUp : ArrowDown;
+  const growthTone = growth === null || growth === 0 ? "bg-muted text-muted-foreground"
+    : growth > 0 ? "bg-emerald-500/10 text-emerald-800 dark:text-emerald-300"
+    : "bg-red-500/10 text-red-800 dark:text-red-300";
   return (
     <Card className="min-w-0 rounded border border-border/70 bg-card shadow-sm">
       <CardHeader className="flex flex-row flex-wrap items-baseline justify-between gap-2 space-y-0 p-3">
@@ -98,9 +108,23 @@ function ActivityGraph({ title, href, series, metric, total, paid, format = (val
       </CardHeader>
       <CardContent className="px-3 pb-3">
         <div className="mb-2 flex flex-wrap items-baseline gap-x-3">
-          {total !== undefined && <p className="text-[23px] font-medium tabular-nums">{format(total)} <span className="text-xs font-normal text-muted-foreground">all time</span></p>}
+          {total !== undefined && <p className={`tabular-nums ${isRevenue ? "text-3xl font-bold tracking-tight" : "text-[23px] font-medium"}`}>{format(total)} <span className="text-xs font-normal text-muted-foreground">all time</span></p>}
           {paid !== undefined && <p className="text-xs text-muted-foreground">{paid.toLocaleString("en-ZA")} paid</p>}
         </div>
+        {isRevenue && hasHistory && (
+          <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+            <span><strong className="font-semibold tabular-nums text-foreground">{format(monthToDate)}</strong> this month</span>
+            {growth !== null ? (
+              <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold tabular-nums ${growthTone}`}
+                title="Compared with the same elapsed days last month">
+                <GrowthIcon aria-hidden="true" className="size-3" />
+                <span className="sr-only">{growth > 0 ? "Up " : growth < 0 ? "Down " : "Unchanged, "}</span>
+                {new Intl.NumberFormat("en-ZA", { style: "percent", maximumFractionDigits: 1 }).format(Math.abs(growth))}
+                <span className="sr-only"> versus the same period last month</span>
+              </span>
+            ) : <span>{comparableDays.length ? "No paid revenue in the same period last month" : "Comparison unavailable"}</span>}
+          </div>
+        )}
         {hasHistory ? <div className="h-36" role="img" aria-label={`${title}, this month compared with last month`}>
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={[...byDay.values()]} margin={{ top: 8, right: 4, bottom: 0, left: 0 }}>
@@ -126,19 +150,27 @@ function QuotationsChart({ businessId }: { businessId?: string | null }) {
     enabled: !!businessId,
   });
 
-  const days = new Map<string, { day: string; website: number; manual: number }>();
+  const sources = [
+    { key: "website", label: "Website", color: "#6366f1" },
+    { key: "email", label: "Email", color: "#a855b9" },
+    { key: "manual", label: "Manual", color: "#0d9488" },
+  ] as const;
+  const days = new Map<string, { day: string; website: number; email: number; manual: number }>();
+  const today = new Date();
   for (let offset = 29; offset >= 0; offset--) {
-    const date = new Date();
+    const date = new Date(today);
     date.setUTCDate(date.getUTCDate() - offset);
     const day = date.toISOString().slice(0, 10);
-    days.set(day, { day, website: 0, manual: 0 });
+    days.set(day, { day, website: 0, email: 0, manual: 0 });
   }
   for (const request of requests.data?.data ?? []) {
     const entry = days.get(request.createdAt?.slice(0, 10));
-    if (entry && (request.source === "website" || request.source === "manual")) entry[request.source]++;
+    const source = sources.find(item => item.key === request.source);
+    if (entry && source) entry[source.key]++;
   }
   const series = [...days.values()];
-  const total = series.reduce((sum, day) => sum + day.website + day.manual, 0);
+  const counts = sources.map(source => ({ ...source, total: series.reduce((sum, day) => sum + day[source.key], 0) }));
+  const total = counts.reduce((sum, source) => sum + source.total, 0);
 
   return (
     <Card className="min-w-0 rounded border border-border/70 bg-card shadow-sm">
@@ -157,21 +189,32 @@ function QuotationsChart({ businessId }: { businessId?: string | null }) {
           <p role="alert" className="text-sm text-muted-foreground">Could not load quotation activity.</p>
         ) : (
           <>
-            <p className="text-[23px] font-medium tabular-nums">{total}</p>
-            <p className="mb-2 text-xs text-muted-foreground">RFQs logged in the last 30 days</p>
-            <div className="h-36" role="img" aria-label="Daily website and manually entered RFQs over the last 30 days">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={series}>
-                  <CartesianGrid vertical={false} strokeDasharray="3 3" opacity={0.25} />
-                  <XAxis dataKey="day" tickFormatter={day => String(day).slice(5)} minTickGap={18} tick={{ fontSize: 10 }} />
-                  <YAxis allowDecimals={false} width={24} tick={{ fontSize: 10 }} />
-                  <Tooltip />
-                  <Legend wrapperStyle={{ fontSize: 11 }} />
-                  <Line dataKey="website" name="Website" stroke="#8055c5" strokeWidth={2} dot={false} />
-                  <Line dataKey="manual" name="Manual" stroke="#238b87" strokeWidth={2} dot={false} strokeDasharray="4 2" />
-                </LineChart>
-              </ResponsiveContainer>
+            <div className="mb-2 flex flex-wrap items-baseline gap-x-2">
+              <p className="text-2xl font-semibold tabular-nums">{total}</p>
+              <p className="text-xs text-muted-foreground">enquiries in the last 30 days</p>
             </div>
+            {total > 0 ? (
+              <div className="h-32 rounded-md bg-muted/35 pt-2" role="img" aria-label="Stacked area graph of daily enquiries by source">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={series} margin={{ left: 0, right: 10 }}>
+                    <CartesianGrid vertical={false} opacity={0.18} />
+                    <XAxis dataKey="day" tickFormatter={day => String(day).slice(5)} minTickGap={24} tick={{ fontSize: 10 }} tickLine={false} />
+                    <YAxis allowDecimals={false} width={24} tick={{ fontSize: 10 }} tickLine={false} />
+                    <Tooltip />
+                    {sources.map(source => (
+                      <Area key={source.key} type="linear" dataKey={source.key} name={source.label} stackId="enquiries"
+                        stroke={source.color} fill={source.color} fillOpacity={0.46} isAnimationActive={false} />
+                    ))}
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            ) : <p className="rounded-md bg-muted/35 px-3 py-5 text-xs text-muted-foreground">No enquiry activity in this period.</p>}
+            <dl className="mt-3 grid grid-cols-3 gap-2">
+              {counts.map(source => <div key={source.key} className="min-w-0 border-t-2 pt-1.5" style={{ borderColor: source.color }}>
+                <dt className="text-xs text-muted-foreground">{source.label}</dt>
+                <dd className="text-sm font-semibold tabular-nums">{source.total}</dd>
+              </div>)}
+            </dl>
           </>
         )}
       </CardContent>

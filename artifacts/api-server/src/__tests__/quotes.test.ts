@@ -35,11 +35,11 @@ describe("quotation write boundaries",()=>{
    const result=await request(app).post("/quotes/example/send");
    expect(result.status).toBe(404);expect(result.body.status).toBeUndefined();
  });
- it("archives an issued quotation and revokes its client link",async()=>{
+ it.each(["sent", "accepted", "converted"])("archives a %s quotation and revokes its client link",async status=>{
    const update = vi.fn(() => ({ where: async () => undefined }));
    const audit = vi.fn();
    mocks.transaction.mockImplementationOnce(run => run({
-     select: () => ({ from: () => ({ where: () => ({ for: async () => [{ id: "example", status: "sent" }] }) }) }),
+     select: () => ({ from: () => ({ where: () => ({ for: async () => [{ id: "example", status }] }) }) }),
      update: () => ({ set: update }),
      insert: () => ({ values: audit }),
    }));
@@ -49,16 +49,6 @@ describe("quotation write boundaries",()=>{
      status: "archived", acceptanceTokenHash: null, acceptanceTokenExpiresAt: null,
    }));
    expect(audit).toHaveBeenCalledWith(expect.objectContaining({ type: "archived", businessId: "workspace-a" }));
- });
- it.each(["accepted", "converted"])("retains %s quotations", async status => {
-   const update = vi.fn();
-   mocks.transaction.mockImplementationOnce(run => run({
-     select: () => ({ from: () => ({ where: () => ({ for: async () => [{ id: "example", status }] }) }) }),
-     update,
-   }));
-   const result = await request(app).post("/quotes/example/archive");
-   expect(result.status).toBe(409);
-   expect(update).not.toHaveBeenCalled();
  });
  it.each(["acceptance", "arrival"])("creates the invoice and follows %s invoice timing", async timing => {
    mocks.execute.mockResolvedValueOnce({ rows: [{ timing }] });
