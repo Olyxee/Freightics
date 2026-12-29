@@ -199,7 +199,7 @@ vi.mock("../lib/id", () => ({ generateId: () => `evt_${++idCounter}` }));
 vi.mock("../lib/env", () => ({ getAllowedOrigins: () => true }));
 vi.mock("../lib/paystack", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/paystack")>();
-  return { ...actual, verifyTransaction: vi.fn() };
+  return { ...actual, verifyTransaction: vi.fn(), disableSubscription: vi.fn() };
 });
 
 const SECRET = "sk_test_lifecycle_secret";
@@ -823,5 +823,175 @@ describe("subscription expiry", () => {
     expect(served.plan).toBe("business");
     expect(biz()).toMatchObject({ plan: "business", subscriptionStatus: "active" });
     expect(state.events).toHaveLength(0);
+  });
+});
+
+
+describe("plan change (upgrade/downgrade) double-billing guard", () => {
+  const originalEnv = { ...process.env };
+
+  async function disableMock() {
+    const { disableSubscription } = await import("../lib/paystack");
+    return vi.mocked(disableSubscription);
+  }
+
+  beforeEach(async () => {
+    process.env.PAYSTACK_SECRET_KEY = SECRET;
+    process.env.ENABLE_TEST_BILLING = "1";
+    delete process.env.ENABLE_LIVE_BILLING;
+    process.env.PAYSTACK_SCALE_PLAN_CODE = SCALE_CODE;
+    process.env.PAYSTACK_STARTER_PLAN_CODE = STARTER_CODE;
+    state.businesses = [];
+    state.events = [];
+    state.failNextBusinessUpdate = false;
+    state.beforeNextBusinessUpdate = null;
+    externalWrites.length = 0;
+    (await disableMock()).mockReset();
+  });
+
+  afterAll(() => {
+    process.env = originalEnv;
+  });
+
+  // Plan is already Scale (the charge succeeded); the stored code is still Starter's.
+  const upgradedBusiness = (o: Row = {}) =>
+    scaleBusiness({ billingSubscriptionCode: "SUB_STARTER", billingEmailToken: "tok_starter", ...o });
+  const upgradeEvent = () =>
+    subEvent("subscription.create", { subscription_code: "SUB_SCALE", email_token: "tok_scale" });
+
+  it("disables the old subscription and links the new one on an upgrade", async () => {
+    const disable = await disableMock();
+    state.businesses = [upgradedBusiness()];
+
+    const res = await send(await buildApp(), upgradeEvent());
+
+    expect(res.status).toBe(200);
+    expect(disable).toHaveBeenCalledTimes(1);
+    expect(disable).toHaveBeenCalledWith("SUB_STARTER", "tok_starter");
+    expect(biz()).toMatchObject({
+      billingSubscriptionCode: "SUB_SCALE",
+      billingEmailToken: "tok_scale",
+      subscriptionStatus: "active",
+    });
+  });
+
+  it("returns 500 and changes nothing when the disable call fails, then succeeds on retry", async () => {
+    const disable = await disableMock();
+    disable.mockRejectedValueOnce(new Error("Paystack unavailable"));
+    state.businesses = [upgradedBusiness()];
+    const app = await buildApp();
+
+    const first = await send(app, upgradeEvent());
+    expect(first.status).toBe(500);
+    expect(biz().billingSubscriptionCode).toBe("SUB_STARTER");
+    expect(state.events).toHaveLength(0);
+
+    const second = await send(app, upgradeEvent());
+    expect(second.status).toBe(200);
+    expect(biz().billingSubscriptionCode).toBe("SUB_SCALE");
+    expect(disable).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not disable anything when the same create event is replayed", async () => {
+    const disable = await disableMock();
+    state.businesses = [upgradedBusiness()];
+    const app = await buildApp();
+
+    await send(app, upgradeEvent());
+    disable.mockClear();
+    const replay = await send(app, upgradeEvent());
+
+    expect(replay.status).toBe(200);
+    expect(disable).not.toHaveBeenCalled();
+    expect(biz().billingSubscriptionCode).toBe("SUB_SCALE");
+  });
+
+  it("never disables the current subscription when an older create event is replayed", async () => {
+    const disable = await disableMock();
+    state.businesses = [scaleBusiness({ billingSubscriptionCode: "SUB_SCALE", billingEmailToken: "tok_scale" })];
+    state.events = [{ dedupeKey: "paystack:subscription.create:SUB_STARTER" }];
+
+    const res = await send(
+      await buildApp(),
+      subEvent("subscription.create", { subscription_code: "SUB_STARTER" }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(disable).not.toHaveBeenCalled();
+    expect(biz().billingSubscriptionCode).toBe("SUB_SCALE");
+  });
+
+  it("ignores the old subscription's disable event after the swap", async () => {
+    state.businesses = [upgradedBusiness()];
+    const app = await buildApp();
+
+    await send(app, upgradeEvent());
+    const res = await send(app, subEvent("subscription.disable", { subscription_code: "SUB_STARTER" }));
+
+    expect(res.body).toMatchObject({ processed: false });
+    expect(biz()).toMatchObject({ billingSubscriptionCode: "SUB_SCALE", subscriptionStatus: "active" });
+  });
+
+  it("makes no disable call on a first purchase", async () => {
+    const disable = await disableMock();
+    state.businesses = [scaleBusiness()];
+
+    await send(await buildApp(), upgradeEvent());
+
+    expect(disable).not.toHaveBeenCalled();
+    expect(biz().billingSubscriptionCode).toBe("SUB_SCALE");
+  });
+
+  it("makes no disable call when the old subscription has already ended", async () => {
+    const disable = await disableMock();
+    state.businesses = [upgradedBusiness()];
+    state.events = [{ dedupeKey: "paystack:subscription.disable:SUB_STARTER" }];
+
+    await send(await buildApp(), upgradeEvent());
+
+    expect(disable).not.toHaveBeenCalled();
+    expect(biz().billingSubscriptionCode).toBe("SUB_SCALE");
+  });
+
+  it("disables the old subscription on a downgrade from Scale to Starter", async () => {
+    const disable = await disableMock();
+    state.businesses = [
+      scaleBusiness({
+        plan: "free",
+        billingSubscriptionCode: "SUB_SCALE",
+        billingEmailToken: "tok_scale",
+      }),
+    ];
+
+    await send(
+      await buildApp(),
+      subEvent("subscription.create", {
+        subscription_code: "SUB_STARTER",
+        plan: { plan_code: STARTER_CODE },
+        email_token: "tok_starter",
+      }),
+    );
+
+    expect(disable).toHaveBeenCalledWith("SUB_SCALE", "tok_scale");
+    expect(biz().billingSubscriptionCode).toBe("SUB_STARTER");
+  });
+
+  it("does not replace or disable anything when the plan code does not match the business plan", async () => {
+    const disable = await disableMock();
+    state.businesses = [
+      scaleBusiness({ billingSubscriptionCode: "SUB_SCALE", billingEmailToken: "tok_scale" }),
+    ];
+
+    const res = await send(
+      await buildApp(),
+      subEvent("subscription.create", {
+        subscription_code: "SUB_OTHER",
+        plan: { plan_code: STARTER_CODE },
+      }),
+    );
+
+    expect(res.body).toMatchObject({ processed: false });
+    expect(disable).not.toHaveBeenCalled();
+    expect(biz().billingSubscriptionCode).toBe("SUB_SCALE");
   });
 });
