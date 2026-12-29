@@ -214,3 +214,12 @@ describe("invoice email delivery", () => {
     })).toMatchObject({ success: false, error: "Failed to send email" });
   });
 });
+
+it("sends an invoice PDF when legacy invoice dates arrive as strings", async () => {
+  const result = await sendInvoiceEmail({
+    ...invoice,
+    createdAt: "2026-08-22T10:00:00.000Z" as unknown as Date,
+    dueDate: "2026-08-29T10:00:00.000Z" as unknown as Date,
+  });
+  expect(result.success).toBe(true);
+});

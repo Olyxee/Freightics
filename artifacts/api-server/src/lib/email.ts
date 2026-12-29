@@ -434,34 +434,39 @@ export interface SendInvoiceEmailParams {
 }
 
 export async function sendInvoiceEmail(p: SendInvoiceEmailParams): Promise<{success:boolean;messageId?:string;error?:string}> {
-  // Base64 data URLs are supported by the PDF generator, but embedding them
-  // in email HTML can make Resend reject the message or be stripped by inbox
-  // clients. Only remote HTTP(S) logos are safe in the email body; the branded
-  // PDF attachment still receives p.logoUrl unchanged.
-  const emailLogo=/^https?:\/\//i.test(p.logoUrl||"")?p.logoUrl||"":"";
-  const logo=emailLogo?`<img src="${escapeHtml(emailLogo)}" alt="${escapeHtml(p.businessName)}" style="display:block;max-width:150px;max-height:52px;object-fit:contain">`:`<strong style="font-size:19px;color:#1a1a1a">${escapeHtml(p.businessName)}</strong>`;
-  const firstName = p.customerName?.trim().split(/\s+/)[0] || "there";
-  const amount = new Intl.NumberFormat("en-ZA", { style: "currency", currency: p.currency }).format(p.total);
-  const due = p.dueDate.toLocaleDateString("en-ZA", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
-  const summary = `I’ve attached invoice ${p.invoiceNumber} as a PDF. The total is ${amount}, due on ${due}.`;
-  const reply = "If you have a question about a charge or need help with the payment details, just reply and we’ll help.";
-  const emailHtml = `<!doctype html><html><body style="margin:0;background:#fff;padding:24px 16px;font:15px/1.6 Arial,sans-serif;color:#1f2937">
-<div style="max-width:520px;margin:0 auto"><div style="margin-bottom:18px">${logo}</div>
-<p>Hi ${escapeHtml(firstName)},</p><p>${escapeHtml(summary)}</p><p>${escapeHtml(reply)}</p>
-<p>Thanks,<br>The ${escapeHtml(p.businessName)} team</p></div></body></html>`;
-  const text = [`Hi ${firstName},`, summary, reply, `Thanks,\nThe ${p.businessName} team`].join("\n\n");
-  try{
-    const { buildInvoicePdf } = await import("./invoice-pdf");
-    const pdf = await buildInvoicePdf(p);
-    return sendEmail({
-      businessId:p.businessId,businessName:p.senderBusinessName ?? p.businessName,
-      replyToEmail:p.supportEmail,emailType:"invoice",recipient:p.customerEmail,
-      // Preserve the invoice legal-name subject; only the From display name
-      // uses the workspace's current business name.
-      subject:`Your invoice from ${senderName(p.businessName)}`,
-      html:emailHtml,text,attachments:[{filename:`${p.invoiceNumber}.pdf`,content:pdf}],
-      idempotencyKey:p.idempotencyKey,
-    });
+  try {
+    const createdAt = new Date(p.createdAt);
+    const dueAt = new Date(p.dueDate ?? createdAt);
+    if (!Number.isFinite(createdAt.getTime())) throw new Error("Invalid invoice creation date");
+    p = { ...p, createdAt, dueDate: Number.isFinite(dueAt.getTime()) ? dueAt : createdAt,
+      currency: /^[a-z]{3}$/i.test(p.currency ?? "") ? p.currency.toUpperCase() : "ZAR" };
+    // Base64 data URLs are supported by the PDF generator, but embedding them
+    // in email HTML can make Resend reject the message or be stripped by inbox
+    // clients. Only remote HTTP(S) logos are safe in the email body; the branded
+    // PDF attachment still receives p.logoUrl unchanged.
+    const emailLogo=/^https?:\/\//i.test(p.logoUrl||"")?p.logoUrl||"":"";
+    const logo=emailLogo?`<img src="${escapeHtml(emailLogo)}" alt="${escapeHtml(p.businessName)}" style="display:block;max-width:150px;max-height:52px;object-fit:contain">`:`<strong style="font-size:19px;color:#1a1a1a">${escapeHtml(p.businessName)}</strong>`;
+    const firstName = p.customerName?.trim().split(/\s+/)[0] || "there";
+    const amount = new Intl.NumberFormat("en-ZA", { style: "currency", currency: p.currency }).format(p.total);
+    const due = p.dueDate.toLocaleDateString("en-ZA", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+    const summary = `I’ve attached invoice ${p.invoiceNumber} as a PDF. The total is ${amount}, due on ${due}.`;
+    const reply = "If you have a question about a charge or need help with the payment details, just reply and we’ll help.";
+    const emailHtml = `<!doctype html><html><body style="margin:0;background:#fff;padding:24px 16px;font:15px/1.6 Arial,sans-serif;color:#1f2937">
+  <div style="max-width:520px;margin:0 auto"><div style="margin-bottom:18px">${logo}</div>
+  <p>Hi ${escapeHtml(firstName)},</p><p>${escapeHtml(summary)}</p><p>${escapeHtml(reply)}</p>
+  <p>Thanks,<br>The ${escapeHtml(p.businessName)} team</p></div></body></html>`;
+    const text = [`Hi ${firstName},`, summary, reply, `Thanks,\nThe ${p.businessName} team`].join("\n\n");
+      const { buildInvoicePdf } = await import("./invoice-pdf");
+      const pdf = await buildInvoicePdf(p);
+      return sendEmail({
+        businessId:p.businessId,businessName:p.senderBusinessName ?? p.businessName,
+        replyToEmail:p.supportEmail,emailType:"invoice",recipient:p.customerEmail,
+        // Preserve the invoice legal-name subject; only the From display name
+        // uses the workspace's current business name.
+        subject:`Your invoice from ${senderName(p.businessName)}`,
+        html:emailHtml,text,attachments:[{filename:`${p.invoiceNumber}.pdf`,content:pdf}],
+        idempotencyKey:p.idempotencyKey,
+      });
   }catch(err){
     const error=err as {name?:string;message?:string};
     logger.error({businessId:p.businessId,emailType:"invoice",recipient:p.customerEmail,errorName:error.name,errorMessage:error.message},"Failed to generate invoice email");
