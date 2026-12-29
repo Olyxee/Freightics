@@ -136,6 +136,33 @@ export async function verifyTransaction(
   };
 }
 
+export async function fetchSubscription(
+  code: string,
+): Promise<{ status: string; emailToken: string | null }> {
+  const res = await paystackFetch<{
+    data: { status?: string; email_token?: string };
+  }>(`/subscription/${encodeURIComponent(code)}`, { method: "GET" });
+  return { status: res.data.status ?? "", emailToken: res.data.email_token ?? null };
+}
+
+// Stops a Paystack subscription from billing. Safe to call twice: one that has
+// already ended is left alone. Needs the subscription code and its email token.
+const ENDED_STATUSES = new Set(["cancelled", "completed", "non-renewing"]);
+
+export async function disableSubscription(
+  code: string,
+  emailToken: string | null,
+): Promise<void> {
+  const current = await fetchSubscription(code);
+  if (ENDED_STATUSES.has(current.status)) return;
+  const token = emailToken || current.emailToken;
+  if (!token) throw new Error(`No email token available to disable ${code}`);
+  await paystackFetch("/subscription/disable", {
+    method: "POST",
+    body: JSON.stringify({ code, token }),
+  });
+}
+
 // Verifies the x-paystack-signature header (HMAC-SHA512 of the raw body with
 // the secret key). Requires the raw request body, not the parsed object.
 function verifyLegacySignature(rawBody: Buffer | string, signature: string | undefined): boolean {

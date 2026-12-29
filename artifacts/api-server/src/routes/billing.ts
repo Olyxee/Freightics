@@ -18,6 +18,7 @@ import {
   verifyTransaction,
   verifyWebhookSignature,
   planAmountMinor,
+  disableSubscription,
 } from "../lib/paystack";
 import { lapsedEntitlementChanges } from "../lib/subscription-lifecycle";
 // ─── Paystack billing backend ────────────────────────────────────────────────
@@ -509,7 +510,7 @@ async function isSubscriptionEnded(code: string): Promise<boolean> {
 //      the business's current plan.
 async function findSubscriptionBusiness(
   data: any,
-  opts: { requirePlanCode: boolean; allowReplacingEndedCode?: boolean },
+  opts: { requirePlanCode: boolean; allowReplacingEndedCode?: boolean; allowReplacingLiveCode?: boolean },
 ): Promise<{ business: Business } | { business: null; reason: string }> {
   const subCode = subscriptionCodeOf(data);
   if (subCode) {
@@ -537,8 +538,12 @@ async function findSubscriptionBusiness(
   const storedCode = business.billingSubscriptionCode;
   if (storedCode && subCode && storedCode !== subCode) {
     // Linked to another subscription. Only subscription.create may replace it,
-    // and only once that other subscription has ended.
-    if (!opts.allowReplacingEndedCode || !(await isSubscriptionEnded(storedCode))) {
+    // and only once that other subscription has ended, or on a plan change
+    // (the caller then disables the old one).
+    const canReplace =
+      opts.allowReplacingLiveCode ||
+      (opts.allowReplacingEndedCode && (await isSubscriptionEnded(storedCode)));
+    if (!canReplace) {
       return { business: null, reason: "business is linked to a different subscription" };
     }
   }
@@ -627,13 +632,28 @@ async function handleSubscriptionEvent(
   const subCode = subscriptionCodeOf(data);
 
   if (eventType === "subscription.create") {
+    // A replayed create for an already-recorded subscription must never
+    // trigger a disable of the current subscription.
+    if (subCode) {
+      const already = await db.query.billingEventsTable.findFirst({
+        where: eq(billingEventsTable.dedupeKey, `paystack:subscription.create:${subCode}`),
+      });
+      if (already) return { processed: true, changed: false, duplicate: true };
+    }
     if (!subCode) return skip(eventType, "missing subscription code");
     const match = await findSubscriptionBusiness(data, {
       requirePlanCode: true,
       allowReplacingEndedCode: true,
+      allowReplacingLiveCode: true,
     });
     if (!match.business) return skip(eventType, match.reason, subCode);
     const b = match.business;
+    const oldCode = b.billingSubscriptionCode;
+    if (oldCode && oldCode !== subCode && !(await isSubscriptionEnded(oldCode))) {
+      // Plan change: stop the old subscription so the customer is not billed
+      // twice. Throws on failure, so the webhook returns 500 and Paystack retries.
+      await disableSubscription(oldCode, b.billingEmailToken);
+    }
     const changes: BusinessChanges = { billingSubscriptionCode: subCode };
     const emailToken = str(data.email_token);
     if (emailToken) changes.billingEmailToken = emailToken;
