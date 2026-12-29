@@ -166,13 +166,8 @@ export default function OrderDetailPage() {
   const [customerForm,setCustomerForm]=useState({fullName:"",email:"",phone:"",companyName:"",address:""});
   const [editForm,setEditForm]=useState({orderReference:"",description:"",cargoType:"",serviceRequired:"",origin:"",destination:"",weight:"",dimensions:"",estimatedDeliveryDate:""});
   const [pieces, setPieces] = useState<NonNullable<NonNullable<typeof order>["shipment_boxes"]>>([]);
-  const savePieces = useMutation({
-    mutationFn: () => apiFetch(`/api/orders/${id}`, { method: "PUT", body: { shipmentBoxes: pieces } }),
-    onSuccess: async () => { await refetch(); toast.success("Shipment pieces saved"); },
-    onError: (error: Error) => toast.error(error.message),
-  });
-  const editOrder=useMutation({mutationFn:()=>apiFetch(`/api/orders/${id}`,{method:"PUT",body:editForm}),onSuccess:async()=>{await queryClient.invalidateQueries({queryKey:["order",id]});toast.success("Job updated");setEditOpen(false);refetch();},onError:(error:Error)=>toast.error(error.message)});
-  const openOrderEdit=()=>{if(!order)return;setEditForm({orderReference:order.order_reference??"",description:order.description??"",cargoType:order.cargo_type??"",serviceRequired:order.service_required??"",origin:order.origin??"",destination:order.destination??"",weight:order.weight??"",dimensions:order.dimensions??"",estimatedDeliveryDate:order.estimated_delivery_date??""});setEditOpen(true);};
+  const editOrder=useMutation({mutationFn:()=>apiFetch(`/api/orders/${id}`,{method:"PUT",body:{...editForm, shipmentBoxes: pieces.length ? pieces : order?.shipment_boxes?.length ? null : undefined}}),onSuccess:async()=>{await queryClient.invalidateQueries({queryKey:["order",id]});toast.success("Job updated");setEditOpen(false);refetch();},onError:(error:Error)=>toast.error(error.message)});
+  const openOrderEdit=()=>{if(!order)return;setEditForm({orderReference:order.order_reference??"",description:order.description??"",cargoType:order.cargo_type??"",serviceRequired:order.service_required??"",origin:order.origin??"",destination:order.destination??"",weight:order.weight??"",dimensions:order.dimensions??"",estimatedDeliveryDate:order.estimated_delivery_date?.match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? ""});setPieces(order.shipment_boxes ?? []);setEditOpen(true);};
   const openCustomerEdit=()=>{if(!order?.customers)return;setCustomerForm({fullName:order.customers.full_name??"",email:order.customers.email??"",phone:order.customers.phone??"",companyName:order.customers.company_name??"",address:order.customers.address??""});setCustomerEditOpen(true);};
   const saveCustomer=(e:React.FormEvent)=>{e.preventDefault();if(!order?.customers||!user)return;updateCustomer.mutate({id:order.customers.id,business_id:user.businessId,full_name:customerForm.fullName,email:customerForm.email,phone:customerForm.phone||undefined,company_name:customerForm.companyName||undefined,address:customerForm.address||undefined},{onSuccess:async()=>{await queryClient.invalidateQueries({queryKey:["order",id]});toast.success("Customer information updated");setCustomerEditOpen(false);refetch();},onError:()=>toast.error("Failed to update customer information")});};
   const deleteOrder = useMutation({ mutationFn: () => apiFetch(`/api/orders/${id}`, { method: "DELETE" }), onSuccess: async () => { await queryClient.invalidateQueries({ queryKey: ["orders"] }); toast.success("Job and its linked invoice deleted"); navigate("/orders"); }, onError: (error: Error) => toast.error(error.message) });
@@ -349,15 +344,20 @@ export default function OrderDetailPage() {
     navigate(`/orders/${id}${query ? `?${query}` : ""}`);
   }
 
+  const cargoLabel = order.cargo_type?.trim() || order.description?.trim();
   const shipment = (
-    <JobPanel title="Shipment details" icon={Package}>
+    <JobPanel title="Shipment details" icon={Package} action={
+      <Button type="button" variant="outline" size="sm" onClick={openOrderEdit}>
+        <Pencil className="size-3.5" aria-hidden="true" /> Edit details
+      </Button>
+    }>
       <JobFacts rows={[
-        ["Freight mode", mode], ["Cargo", order.cargo_type], ["Service", order.service_required],
+        ["Freight mode", mode], ["Cargo", cargoLabel], ["Service", order.service_required],
         ["Pieces", order.shipment_boxes?.length || null], ["Total weight", order.weight],
         ["Dimensions", order.dimensions], ["Origin", order.origin], ["Destination", order.destination],
         ["Estimated arrival", eta ? displayDate(eta, "dd MMM yyyy", eta) : null],
       ]} />
-      {order.description && <p className="mt-3 whitespace-pre-wrap text-sm text-muted-foreground">{order.description}</p>}
+      {order.cargo_type?.trim() && order.description?.trim() !== cargoLabel && order.description?.trim() && <p className="mt-3 whitespace-pre-wrap text-sm text-muted-foreground">{order.description}</p>}
     </JobPanel>
   );
   const customer = (
@@ -575,29 +575,13 @@ export default function OrderDetailPage() {
         <TabsContent value="shipment" className={jobTabContent}>
           <div className="grid items-start gap-4 lg:grid-cols-2">
             {shipment}
-            <JobPanel title="Shipment pieces" icon={Boxes}>
-              <ShipmentPieces boxes={order.shipment_boxes} />
-              <details className="mt-3" onToggle={event => { if (event.currentTarget.open) setPieces(order.shipment_boxes ?? [{ weightKg: 0 }]); }}>
-                <summary className="cursor-pointer text-sm font-medium">{order.shipment_boxes?.length ? "Edit pieces" : "Add shipment pieces"}</summary>
-                <form className="mt-3 space-y-3" onSubmit={event => { event.preventDefault(); if (!savePieces.isPending) savePieces.mutate(); }}>
-                  {pieces.map((piece, index) => (
-                    <fieldset key={index} disabled={savePieces.isPending} className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                      <legend className="mb-2 text-sm font-medium">Piece {index + 1}</legend>
-                      {([["weightKg", "Weight (kg)"], ["lengthCm", "Length (cm)"], ["widthCm", "Width (cm)"], ["heightCm", "Height (cm)"]] as const).map(([key, label]) => (
-                        <label key={key} className="space-y-1 text-xs">{label}<Input type="number" min="0.001" step="any" required={key === "weightKg"} value={piece[key] || ""} onChange={event => {
-                          const value = event.currentTarget.valueAsNumber;
-                          setPieces(rows => rows.map((row, i) => i === index ? { ...row, [key]: Number.isFinite(value) ? value : key === "weightKg" ? 0 : undefined } : row));
-                        }} /></label>
-                      ))}
-                      {pieces.length > 1 && <Button type="button" size="sm" variant="ghost" onClick={() => setPieces(rows => rows.filter((_, i) => i !== index))}>Remove piece</Button>}
-                    </fieldset>
-                  ))}
-                  <div className="flex flex-wrap gap-2">
-                    <Button type="button" size="sm" variant="outline" disabled={pieces.length >= 200 || savePieces.isPending} onClick={() => setPieces(rows => [...rows, { weightKg: 0 }])}>Add piece</Button>
-                    <Button size="sm" disabled={!pieces.length || savePieces.isPending}>{savePieces.isPending ? "Saving…" : "Save pieces"}</Button>
-                  </div>
-                </form>
-              </details>
+            <JobPanel title="Shipment pieces" icon={Boxes} action={
+              <Button type="button" variant="outline" size="sm" onClick={openOrderEdit}>
+                {order.shipment_boxes?.length ? "Edit pieces" : "Add pieces"}
+              </Button>
+            }>
+              <ShipmentPieces boxes={order.shipment_boxes} cargoLabel={cargoLabel} />
+
             </JobPanel>
             {tracking}
             <JobPanel title="Freightics tracking" icon={MapPin}>
@@ -635,19 +619,37 @@ export default function OrderDetailPage() {
             <DialogDescription>Update the shipment information used across the job and invoice.</DialogDescription>
           </DialogHeader>
           <div className="overflow-y-auto px-7 py-6">
-            <form className="space-y-5" onSubmit={e=>{e.preventDefault();editOrder.mutate();}}>
+            <form className="space-y-5" onSubmit={e=>{e.preventDefault();if (!editOrder.isPending) editOrder.mutate();}}>
               <div className="grid gap-4 sm:grid-cols-2">
                 {([['orderReference','Reference'],['cargoType','Cargo / invoice item'],['serviceRequired','Service required'],['origin','Origin'],['destination','Destination'],['weight','Weight'],['dimensions','Dimensions'],['estimatedDeliveryDate','Estimated delivery date']] as const).map(([key,label])=>(
                   <div className="space-y-1.5" key={key}>
-                    <Label>{label}</Label>
-                    <Input className="h-11 rounded-xl" type={key==='estimatedDeliveryDate'?'date':'text'} maxLength={key==='origin'||key==='destination'?100:undefined} value={editForm[key]} onChange={e=>setEditForm(f=>({...f,[key]:e.target.value}))}/>
+                    <Label htmlFor={`shipment-${key}`}>{label}</Label>
+                    <Input id={`shipment-${key}`} className="h-11 rounded-xl" type={key==='estimatedDeliveryDate'?'date':'text'} maxLength={key==='origin'||key==='destination'?100:undefined} value={editForm[key]} onChange={e=>setEditForm(f=>({...f,[key]:e.target.value}))}/>
                   </div>
                 ))}
               </div>
               <div className="space-y-1.5">
-                <Label>Description</Label>
-                <textarea className="flex min-h-24 w-full resize-y rounded-xl border border-input bg-background px-3 py-2 text-sm shadow-sm outline-none focus-visible:ring-1 focus-visible:ring-ring" value={editForm.description} onChange={e=>setEditForm(f=>({...f,description:e.target.value}))}/>
+                <Label htmlFor="shipment-description">Description</Label>
+                <textarea id="shipment-description" className="flex min-h-24 w-full resize-y rounded-xl border border-input bg-background px-3 py-2 text-sm shadow-sm outline-none focus-visible:ring-1 focus-visible:ring-ring" value={editForm.description} onChange={e=>setEditForm(f=>({...f,description:e.target.value}))}/>
               </div>
+              <section aria-labelledby="edit-shipment-pieces" className="space-y-3 border-t pt-4">
+                <h3 id="edit-shipment-pieces" className="text-sm font-semibold">Shipment pieces</h3>
+                  {pieces.map((piece, index) => (
+                    <fieldset key={index} disabled={editOrder.isPending} className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      <legend className="mb-2 text-sm font-medium">Piece {index + 1}</legend>
+                      {([["weightKg", "Weight (kg)"], ["lengthCm", "Length (cm)"], ["widthCm", "Width (cm)"], ["heightCm", "Height (cm)"]] as const).map(([key, label]) => (
+                        <label key={key} className="space-y-1 text-xs">{label}<Input type="number" min="0.001" step="any" required={key === "weightKg"} value={piece[key] || ""} onChange={event => {
+                          const value = event.currentTarget.valueAsNumber;
+                          setPieces(rows => rows.map((row, i) => i === index ? { ...row, [key]: Number.isFinite(value) ? value : key === "weightKg" ? 0 : undefined } : row));
+                        }} /></label>
+                      ))}
+                      <Button type="button" size="sm" variant="ghost" onClick={() => setPieces(rows => rows.filter((_, i) => i !== index))}>Remove piece</Button>
+                    </fieldset>
+                  ))}
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" size="sm" variant="outline" disabled={pieces.length >= 200 || editOrder.isPending} onClick={() => setPieces(rows => [...rows, { weightKg: 0 }])}>Add piece</Button>
+                  </div>
+              </section>
               <Button className="h-11 w-full rounded-xl" disabled={editOrder.isPending}>{editOrder.isPending?'Saving...':'Save shipment'}</Button>
             </form>
           </div>
@@ -685,9 +687,9 @@ type JobFinancials = {
   totalCost: number;
 };
 
-function JobPanel({ title, icon: Icon, children }: { title: string; icon: typeof Package; children: React.ReactNode }) {
+function JobPanel({ title, icon: Icon, children, action }: { title: string; icon: typeof Package; children: React.ReactNode; action?: React.ReactNode }) {
   return <Card className="rounded-xl border-border/60 shadow-none">
-    <CardHeader className="p-4 pb-2.5"><CardTitle className="flex items-center gap-2 text-sm font-semibold"><Icon aria-hidden="true" className="size-4 text-muted-foreground" />{title}</CardTitle></CardHeader>
+    <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0 p-4 pb-2.5"><CardTitle className="flex items-center gap-2 text-sm font-semibold"><Icon aria-hidden="true" className="size-4 text-muted-foreground" />{title}</CardTitle>{action}</CardHeader>
     <CardContent className="p-4 pt-0">{children}</CardContent>
   </Card>;
 }
@@ -777,12 +779,13 @@ function ShipmentJourney({ mode, status, events }: { mode: string | null; status
 }
 
 
-function ShipmentPieces({ boxes }: { boxes: { weightKg: number; lengthCm?: number; widthCm?: number; heightCm?: number }[] | null }) {
+function ShipmentPieces({ boxes, cargoLabel }: { boxes: { weightKg: number; lengthCm?: number; widthCm?: number; heightCm?: number }[] | null; cargoLabel?: string | null }) {
   const { businessName, logoUrl } = useTheme();
-  if (!boxes?.length) return <p className="text-sm text-muted-foreground">No individual pieces recorded.</p>;
+  const hasRecordedPieces = Boolean(boxes?.length);
+  if (!hasRecordedPieces && !cargoLabel) return <p className="text-sm text-muted-foreground">No individual pieces recorded.</p>;
 
   return <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,9rem),1fr))] gap-3">
-    {boxes.map((box, index) => (
+    {(boxes?.length ? boxes : [null]).map((box, index) => (
       <li key={index} className="min-w-0 rounded-lg bg-muted/40 px-2 py-3 text-center">
         <div aria-hidden="true" className="relative mx-auto mb-2 h-24 w-32">
           <div className="absolute inset-x-2 top-1 h-6 bg-gradient-to-b from-[#efd0a1] to-[#c99a65] [clip-path:polygon(15%_0,85%_0,100%_100%,0_100%)]" />
@@ -790,16 +793,21 @@ function ShipmentPieces({ boxes }: { boxes: { weightKg: number; lengthCm?: numbe
           <div className="absolute left-1/2 top-1 h-6 w-5 -translate-x-1/2 bg-[#f1d8a9]/80 [clip-path:polygon(12%_0,88%_0,100%_100%,0_100%)]" />
           <div className="absolute left-1/2 top-7 h-2.5 w-5 -translate-x-1/2 rounded-b-sm bg-[#e5c58e]/90" />
           <div className="absolute right-4 top-2 w-9 skew-x-[16deg] rounded-[1px] bg-[#fff9ee] px-0.5 py-px text-left text-[5px] font-semibold leading-[1.1] text-[#503923] shadow-sm">
-            <span className="block">PCS {index + 1}/{boxes.length}</span>
-            <span className="block">{box.weightKg} kg</span>
+            <span className="block">{box ? `PCS ${index + 1}/${boxes?.length}` : "CARGO"}</span>
+            {box && box.weightKg > 0 && <span className="block">{box.weightKg} kg</span>}
           </div>
           <div className="absolute inset-x-4 bottom-2 flex h-11 items-center justify-center gap-1.5 text-[#342212]">
             {logoUrl && <img src={logoUrl} alt="" loading="lazy" className="size-6 shrink-0 object-contain mix-blend-multiply" />}
             <span className="line-clamp-2 min-w-0 break-words text-[10px] font-semibold leading-tight">{businessName}</span>
           </div>
         </div>
-        <p className="text-sm font-medium">Piece {index + 1} <span className="font-normal text-muted-foreground">· {box.weightKg} kg</span></p>
-        {box.lengthCm && box.widthCm && box.heightCm ? <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">{box.lengthCm} × {box.widthCm} × {box.heightCm} cm</p> : null}
+        {box ? <>
+          <p className="text-sm font-medium">Piece {index + 1}{box.weightKg > 0 && <span className="font-normal text-muted-foreground"> · {box.weightKg} kg</span>}</p>
+          {box.lengthCm && box.widthCm && box.heightCm ? <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">{box.lengthCm} × {box.widthCm} × {box.heightCm} cm</p> : null}
+        </> : <>
+          <p className="break-words text-sm font-medium">{cargoLabel}</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">Package details pending</p>
+        </>}
       </li>
     ))}
   </ul>;
