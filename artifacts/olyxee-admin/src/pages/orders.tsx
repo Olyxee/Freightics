@@ -461,17 +461,29 @@ export default function OrdersPage() {
 
   return (
     <div className="space-y-6 pb-8">
-      <div className="flex items-center gap-2 sm:gap-3">
-        <form role="search" onSubmit={handleSearch} className="relative min-w-0 max-w-xl flex-1">
-          <label htmlFor="job-search" className="sr-only">Search jobs</label>
-          <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input id="job-search" type="search" className="h-10 rounded-lg pl-9" placeholder="Search jobs" value={search} onChange={e => {
-            setSearch(e.target.value);
-            if (!e.target.value) clearFilters();
-          }} />
-        </form>
-        <div className="ml-auto shrink-0">
-          <CreateOrderDialog onSuccess={() => refetch()} businessId={user?.businessId ?? ""} />
+      <div className="relative flex min-h-28 items-start overflow-hidden rounded-2xl bg-slate-800 p-3 sm:min-h-40 sm:p-5">
+        <img src="/jobs-directory-background.jpg" alt="" className="absolute inset-0 size-full object-cover object-[center_46%]" />
+        <div aria-hidden="true" className="absolute inset-0 bg-gradient-to-b from-slate-950/55 to-transparent" />
+        <div className="relative flex w-full items-center gap-2 sm:gap-4">
+          <form role="search" onSubmit={handleSearch} className="relative min-w-0 max-w-md flex-1">
+            <label htmlFor="job-search" className="sr-only">Search jobs</label>
+            <Search aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-slate-500" />
+            <Input id="job-search" type="search" className="h-11 rounded-xl border-transparent bg-white pl-10 text-base text-slate-950 shadow-md placeholder:text-slate-500 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-slate-800 sm:text-sm" placeholder="Search jobs" value={search} onChange={e => {
+              setSearch(e.target.value);
+              if (!e.target.value) clearFilters();
+            }} />
+          </form>
+          <div className="ml-auto shrink-0">
+            <CreateOrderDialog
+              onSuccess={() => refetch()}
+              businessId={user?.businessId ?? ""}
+              trigger={
+                <Button className="h-11 gap-1.5 rounded-xl border border-white/25 bg-slate-950/90 px-3.5 font-semibold text-white shadow-md hover:bg-slate-800 focus-visible:ring-white">
+                  <Plus aria-hidden="true" className="size-4" /> New Job
+                </Button>
+              }
+            />
+          </div>
         </div>
       </div>
 
