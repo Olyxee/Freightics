@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterAll, afterEach } from "vitest";
 import crypto from "node:crypto";
 import express from "express";
 import request from "supertest";
@@ -993,5 +993,81 @@ describe("plan change (upgrade/downgrade) double-billing guard", () => {
     expect(res.body).toMatchObject({ processed: false });
     expect(disable).not.toHaveBeenCalled();
     expect(biz().billingSubscriptionCode).toBe("SUB_SCALE");
+  });
+
+  describe("plan-code pairs accepted by the webhook", () => {
+    const NEW_STARTER = "PLN_starter_99_test";
+    const NEW_SCALE = "PLN_business_399_test";
+
+    afterEach(() => {
+      delete process.env.PAYSTACK_STARTER_99_PLAN_CODE;
+      delete process.env.PAYSTACK_BUSINESS_399_PLAN_CODE;
+    });
+
+    async function createEvent(overrides: Row, planCode: string) {
+      const disable = await disableMock();
+      state.businesses = [
+        scaleBusiness({
+          ...overrides,
+          billingSubscriptionCode: "SUB_OLD",
+          billingEmailToken: "tok_old",
+        }),
+      ];
+      await send(
+        await buildApp(),
+        subEvent("subscription.create", {
+          subscription_code: "SUB_NEW",
+          plan: { plan_code: planCode },
+          email_token: "tok_new",
+        }),
+      );
+      return disable;
+    }
+
+    it.each([
+      ["legacy Scale code", SCALE_CODE],
+      ["new 399 code", NEW_SCALE],
+    ])("accepts the %s for a Scale business when both pairs are set", async (_name, code) => {
+      process.env.PAYSTACK_STARTER_99_PLAN_CODE = NEW_STARTER;
+      process.env.PAYSTACK_BUSINESS_399_PLAN_CODE = NEW_SCALE;
+      const disable = await createEvent({}, code);
+      expect(disable).toHaveBeenCalledWith("SUB_OLD", "tok_old");
+      expect(biz().billingSubscriptionCode).toBe("SUB_NEW");
+    });
+
+    it.each([
+      ["legacy Starter code", STARTER_CODE],
+      ["new 99 code", NEW_STARTER],
+    ])("accepts the %s for a Starter business when both pairs are set", async (_name, code) => {
+      process.env.PAYSTACK_STARTER_99_PLAN_CODE = NEW_STARTER;
+      process.env.PAYSTACK_BUSINESS_399_PLAN_CODE = NEW_SCALE;
+      const disable = await createEvent({ plan: "free" }, code);
+      expect(disable).toHaveBeenCalledWith("SUB_OLD", "tok_old");
+      expect(biz().billingSubscriptionCode).toBe("SUB_NEW");
+    });
+
+    it("works when only the new pair is set", async () => {
+      delete process.env.PAYSTACK_SCALE_PLAN_CODE;
+      delete process.env.PAYSTACK_STARTER_PLAN_CODE;
+      process.env.PAYSTACK_BUSINESS_399_PLAN_CODE = NEW_SCALE;
+      await createEvent({}, NEW_SCALE);
+      expect(biz().billingSubscriptionCode).toBe("SUB_NEW");
+    });
+
+    it("rejects an unrelated plan code and disables nothing", async () => {
+      process.env.PAYSTACK_STARTER_99_PLAN_CODE = NEW_STARTER;
+      process.env.PAYSTACK_BUSINESS_399_PLAN_CODE = NEW_SCALE;
+      const disable = await createEvent({}, "PLN_unrelated");
+      expect(disable).not.toHaveBeenCalled();
+      expect(biz().billingSubscriptionCode).toBe("SUB_OLD");
+    });
+
+    it("rejects the Starter code for a Scale business", async () => {
+      process.env.PAYSTACK_STARTER_99_PLAN_CODE = NEW_STARTER;
+      process.env.PAYSTACK_BUSINESS_399_PLAN_CODE = NEW_SCALE;
+      const disable = await createEvent({}, NEW_STARTER);
+      expect(disable).not.toHaveBeenCalled();
+      expect(biz().billingSubscriptionCode).toBe("SUB_OLD");
+    });
   });
 });

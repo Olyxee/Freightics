@@ -84,16 +84,16 @@ function paymentMatchesPlan(
 // Resolves the Paystack recurring plan code for a purchasable plan.
 // These codes are environment-specific: test plans for sandbox and live plans
 // for production. They are identifiers, not secrets.
-function getPaystackPlanCode(planId: string): string | undefined {
-  if (planId === "free") {
-    return process.env.PAYSTACK_STARTER_PLAN_CODE;
-  }
-
-  if (planId === "business") {
-    return process.env.PAYSTACK_SCALE_PLAN_CODE;
-  }
-
-  return undefined;
+function getPaystackPlanCodes(planId: string): string[] {
+  const names =
+    planId === "free"
+      ? ["PAYSTACK_STARTER_PLAN_CODE", "PAYSTACK_STARTER_99_PLAN_CODE"]
+      : planId === "business"
+        ? ["PAYSTACK_SCALE_PLAN_CODE", "PAYSTACK_BUSINESS_399_PLAN_CODE"]
+        : [];
+  return names
+    .map((n) => process.env[n]?.trim())
+    .filter((v): v is string => !!v);
 }
 
 // Returns the current monthly billing period. The first successful charge
@@ -277,9 +277,14 @@ router.post("/billing/webhook", async (req: Request, res: Response) => {
       res.status(200).json({ received: true, ...outcome });
     } catch (err) {
       logger.error(
-        { err, event: event.event },
-        "Paystack subscription webhook processing failed; allowing retry",
-      );
+  {
+    err,
+    event: event.event,
+    subscriptionCode: event.data?.subscription_code,
+    alert: "paystack_subscription_webhook_failed",
+  },
+  "Paystack subscription webhook processing failed; allowing retry",
+);
       res.status(500).json({ error: "Webhook processing failed" });
     }
     return;
@@ -506,8 +511,8 @@ async function isSubscriptionEnded(code: string): Promise<boolean> {
 //   1. Exact match on the stored Paystack subscription code.
 //   2. Otherwise by customer code, only if exactly one business has it, that
 //      business is not linked to a DIFFERENT live subscription, and the event's
-//      plan code (when present, or when required) is the code configured for
-//      the business's current plan.
+//      plan code (when present, or when required) is one of the codes
+//      configured for the business's current plan.
 async function findSubscriptionBusiness(
   data: any,
   opts: { requirePlanCode: boolean; allowReplacingEndedCode?: boolean; allowReplacingLiveCode?: boolean },
@@ -549,9 +554,9 @@ async function findSubscriptionBusiness(
   }
 
   const planCode = planCodeOf(data);
-  const expected = getPaystackPlanCode(business.plan);
+  const expectedCodes = getPaystackPlanCodes(business.plan);
   if (planCode) {
-    if (!expected || planCode !== expected) {
+    if (!expectedCodes.includes(planCode)) {
       return { business: null, reason: "plan code does not match the business's plan" };
     }
   } else if (opts.requirePlanCode) {
